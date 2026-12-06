@@ -3,7 +3,11 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Iniciar sesión — SoporteApp</title>
+  <title>Iniciar sesión — Solvo</title>
+  <link rel="icon" href="{% static 'img/solvo-favicon.svg' %}" type="image/svg+xml" />
+  <link rel="icon" href="{% static 'img/favicon-32.png' %}" sizes="32x32" type="image/png" />
+  <link rel="apple-touch-icon" href="{% static 'img/apple-touch-icon.png' %}" />
+  <meta name="theme-color" content="#4F46E5" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
@@ -14,9 +18,9 @@
 
   <section class="flex flex-[1_1_480px] flex-col gap-7 bg-brand-950 p-8 text-white sm:p-14">
     <div class="flex items-center gap-3">
-      <div class="flex h-10 w-10 items-center justify-center rounded-xl bg-brand-600 text-lg font-bold">P</div>
+      {% include "partials/solvo_mark.html" with size=40 %}
       <div class="flex flex-col leading-tight">
-        <span class="font-bold">SoporteApp</span>
+        <span class="text-lg font-bold">Solvo</span>
         <span class="text-[13px] text-brand-200">Perseus Technology</span>
       </div>
     </div>

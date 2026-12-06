@@ -1194,3 +1194,18 @@ class UsuariosEnEmpresasTests(Fase4Base):
         self.assertNotContains(r, "admin/tickets/companyuser")
         self.client.logout()
         self.assertEqual(self.client.post(self.url, {}).status_code, 302)
+
+
+class MarcaSolvoTests(Fase4Base):
+    def test_nombre_logo_y_favicon(self):
+        self.client.force_login(self.staff)
+        r = self.client.get(reverse("dashboard"))
+        self.assertContains(r, "<title>Inicio — Solvo</title>", html=False)
+        self.assertContains(r, 'aria-label="Solvo"')
+        self.assertContains(r, "img/solvo-favicon.svg")
+        self.assertNotContains(r, "SoporteApp")
+        self.assertTrue(self.client.get("/favicon.ico")["Location"].endswith("img/favicon-32.png"))
+
+    def test_firma_de_los_emails(self):
+        self.t_ana.send_status_update_email("En progreso")
+        self.assertTrue(mail.outbox[-1].body.endswith("Enviado con Solvo"))

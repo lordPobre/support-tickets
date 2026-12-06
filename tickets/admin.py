@@ -457,8 +457,8 @@ class TicketPriorityAdmin(admin.ModelAdmin):
         )
 
 
-admin.site.site_header = "Soporte — Panel de Control"
-admin.site.site_title = "Support Admin"
+admin.site.site_header = "Solvo · Administración"
+admin.site.site_title = "Solvo"
 admin.site.index_title = "Gestión de Tickets"
 
 

@@ -49,7 +49,7 @@ def generate_ticket_pdf(ticket):
         leftMargin=2*cm, rightMargin=2*cm,
         topMargin=2*cm, bottomMargin=2*cm,
         title=f"Ticket {ticket.token}",
-        author="SoporteApp",
+        author="Solvo · Perseus Technology",
     )
 
     styles = getSampleStyleSheet()
@@ -274,7 +274,7 @@ def generate_ticket_pdf(ticket):
     story.append(Spacer(1, 20))
     story.append(HRFlowable(width="100%", thickness=0.5, color=SLATE_200, spaceAfter=6))
     story.append(Paragraph(
-        f"<font color='#94A3B8'>Generado por SoporteApp · Ticket {ticket.token} · {ticket.company.name}</font>",
+        f"<font color='#94A3B8'>Generado con Solvo · Ticket {ticket.token} · {ticket.company.name}</font>",
         ParagraphStyle("footer", parent=styles["Normal"],
                        fontSize=8, textColor=SLATE_500, alignment=TA_CENTER)
     ))
@@ -397,7 +397,7 @@ def generate_ticket_image(ticket):
     y_cur += 82
 
     rect(0, H - 34, W, H, "#F1F5F9")
-    footer = f"SoporteApp  ·  Ticket {ticket.token}  ·  {ticket.company.name}"
+    footer = f"Solvo  ·  Ticket {ticket.token}  ·  {ticket.company.name}"
     text(W // 2 - len(footer) * 3, H - 22, footer, 8, "#94A3B8")
 
     img = img.resize((W, H), Image.LANCZOS)
