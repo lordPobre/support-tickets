@@ -56,9 +56,7 @@ INSTALLED_APPS = [
     "django.contrib.contenttypes",
     "django.contrib.sessions",
     "django.contrib.messages",
-    "cloudinary_storage",
     "django.contrib.staticfiles",
-    "cloudinary",
     "tickets",
 ]
 
@@ -86,6 +84,7 @@ TEMPLATES = [
                 "django.template.context_processors.request",
                 "django.contrib.auth.context_processors.auth",
                 "django.contrib.messages.context_processors.messages",
+                "tickets.context_processors.panel_counts",
             ],
         },
     },
@@ -152,6 +151,10 @@ _cloudinary_url = os.environ.get("CLOUDINARY_URL", "").strip()
 if _cloudinary_url:
     import cloudinary
     cloudinary.config(cloudinary_url=_cloudinary_url)
+    # Van después de staticfiles: si cloudinary_storage queda antes, su
+    # collectstatic reemplaza al de Django y falla en Django 5.1+ (lee
+    # STATICFILES_STORAGE, que ya no existe).
+    INSTALLED_APPS += ["cloudinary_storage", "cloudinary"]
     STORAGES = {
         "default": {
             "BACKEND": "cloudinary_storage.storage.MediaCloudinaryStorage",

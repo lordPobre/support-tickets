@@ -1,0 +1,64 @@
+/*
+  Fuente de los estilos de SoporteApp. NO edites static/css/app.css a mano:
+  se genera desde este archivo.
+
+  Recompilar después de cambiar plantillas o este archivo:
+    npm install          (solo la primera vez)
+    npm run build:css
+
+  Sin Node: descarga el ejecutable "tailwindcss-windows-x64.exe" v3.4.17 desde
+  https://github.com/tailwindlabs/tailwindcss/releases/tag/v3.4.17 y ejecuta
+    tailwindcss-windows-x64.exe -c tailwind.config.js -i static_src/input.css -o static/css/app.css --minify
+*/
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html { -webkit-tap-highlight-color: transparent; }
+  body { @apply text-slate-900; }
+  :focus-visible { outline: 2px solid theme("colors.brand.600"); outline-offset: 2px; }
+  [x-cloak] { display: none !important; }
+}
+
+@layer components {
+  /* Botones */
+  .btn { @apply inline-flex items-center justify-center gap-2 min-h-[38px] px-3.5 rounded-lg text-sm font-semibold whitespace-nowrap transition-colors duration-150 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed; }
+  .btn-primary { @apply btn bg-brand-600 text-white hover:bg-brand-700; }
+  .btn-secondary { @apply btn border border-slate-200 bg-white text-slate-700 hover:bg-slate-50; }
+  .btn-ghost { @apply btn text-slate-600 hover:bg-slate-100; }
+  .btn-danger { @apply btn bg-red-600 text-white hover:bg-red-700; }
+  .btn-sm { @apply min-h-[32px] px-2.5 text-[13px]; }
+
+  /* Superficies */
+  .card { @apply bg-white border border-slate-200 rounded-xl; }
+  .card-header { @apply flex items-center gap-2 px-5 py-3.5 border-b border-slate-100; }
+  .card-title { @apply text-[15px] font-bold text-slate-900; }
+
+  /* Formularios */
+  .field { @apply block w-full min-h-[40px] px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm text-slate-900 placeholder-slate-500 outline-none transition-colors focus:border-brand-500 focus:ring-2 focus:ring-brand-500/25; }
+  .label { @apply block text-[13px] font-semibold text-slate-700 mb-1.5; }
+  .help { @apply mt-1 text-xs text-slate-600; }
+
+  /* Etiquetas (los colores de estado/prioridad van inline con |badge_style) */
+  .chip { @apply inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-xs font-medium whitespace-nowrap; }
+  .chip-dot { @apply w-1.5 h-1.5 rounded-full flex-shrink-0; }
+
+  /* Navegación lateral */
+  .nav-link { @apply flex items-center gap-2.5 min-h-[36px] px-2.5 rounded-lg text-sm text-slate-700 transition-colors hover:bg-slate-100; }
+  .nav-link[aria-current="page"] { @apply bg-brand-50 text-brand-800 font-semibold hover:bg-brand-50; }
+  .nav-section { @apply px-2.5 pb-1.5 pt-1 text-[11px] font-semibold uppercase tracking-wider text-slate-500; }
+  .nav-count { @apply ml-auto text-xs tabular-nums text-slate-600; }
+
+  /* Tablas */
+  .table { @apply w-full border-collapse text-[13px]; }
+  .table th { @apply px-3 py-2.5 text-left font-semibold text-slate-600 bg-slate-50 whitespace-nowrap; }
+  .table td { @apply px-3 py-3 border-t border-slate-100 align-middle; }
+  .table tbody tr { @apply transition-colors hover:bg-slate-50; }
+
+  .kbd { @apply font-mono text-[11px] text-slate-600 border border-slate-200 rounded px-1.5 py-px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition: none !important; animation: none !important; scroll-behavior: auto !important; }
+}

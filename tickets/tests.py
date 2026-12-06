@@ -458,3 +458,139 @@ class AdminRulesTests(Fase2Base):
         self.assertIsNone(self.t_ana.closed_at)  # reabierto
         self.assertEqual(mail.outbox, [])        # Abierto no avisa
         self.assertEqual(TicketEvent.objects.filter(ticket=self.t_ana, kind="status").count(), 2)
+
+
+# ─────────────────────────────────────────────────────────────
+#  FASE 3: diseño del panel (vistas, bandeja, acciones masivas)
+# ─────────────────────────────────────────────────────────────
+
+from .templatetags.ui import badge_colors, clp, contrast_ratio, _hex_to_rgb  # noqa: E402
+
+
+class UiHelpersTests(TestCase):
+    def test_etiquetas_siempre_legibles(self):
+        for color in ["#F59E0B", "#10B981", "#3B82F6", "#8B5CF6", "#6B7280", "#EF4444", "#FFFF00", "#ffffff", "nope"]:
+            with self.subTest(color=color):
+                bg, fg = badge_colors(color)
+                self.assertGreaterEqual(contrast_ratio(_hex_to_rgb(fg), _hex_to_rgb(bg)), 4.5)
+
+    def test_clp(self):
+        self.assertEqual(clp(25000), "$ 25.000")
+        self.assertEqual(clp(None), "—")
+        self.assertEqual(clp("1234567.6"), "$ 1.234.568")
+
+
+class BandejaTests(Fase2Base):
+    def setUp(self):
+        super().setUp()
+        self.client.force_login(self.staff)
+        now = timezone.now()
+        self.cerrado = Ticket.objects.create(company=self.company, subject="Ya resuelto", description="d",
+                                             requester_name="A", requester_email="a@a.cl", status=self.closed,
+                                             assigned_value=20000)
+        self.urgente = Ticket.objects.create(company=self.company, subject="Urgente", description="d",
+                                             requester_name="A", requester_email="a@a.cl", status=self.open,
+                                             priority=self.critical)
+        Ticket.objects.filter(pk=self.urgente.pk).update(sla_due_at=now - timedelta(minutes=5))
+        self.respondido = Ticket.objects.create(company=self.company, subject="Respondido", description="d",
+                                                requester_name="A", requester_email="a@a.cl", status=self.open,
+                                                priority=self.critical)
+        Ticket.objects.filter(pk=self.respondido.pk).update(sla_due_at=now - timedelta(hours=1), first_response_at=now)
+
+    def subjects(self, **params):
+        return [t.subject for t in self.client.get(reverse("ticket_list"), params).context["tickets"]]
+
+    def test_por_defecto_abiertos_y_primero_lo_urgente(self):
+        subjects = self.subjects()
+        self.assertNotIn("Ya resuelto", subjects)
+        self.assertEqual(subjects[0], "Urgente")
+        self.assertEqual(subjects[-1], "Respondido")  # ya respondido va al final
+
+    def test_vista_por_cobrar(self):
+        self.assertEqual(self.subjects(view="unbilled"), ["Ya resuelto"])
+
+    def test_estado_explicito_manda_sobre_la_vista(self):
+        self.assertEqual(self.subjects(status=str(self.closed.pk)), ["Ya resuelto"])
+
+    def test_vista_invalida_vuelve_a_abiertos(self):
+        self.assertNotIn("Ya resuelto", self.subjects(view="hackeo"))
+
+    def test_exportes_llevan_la_vista_efectiva(self):
+        r = self.client.get(reverse("ticket_list"))
+        self.assertContains(r, reverse("ticket_export_billing_pdf") + "?view=open")
+
+    def test_paginacion(self):
+        for i in range(55):
+            Ticket.objects.create(company=self.company, subject=f"T{i}", description="d",
+                                  requester_name="A", requester_email="a@a.cl", status=self.open)
+        r = self.client.get(reverse("ticket_list"))
+        self.assertEqual(len(r.context["tickets"]), 50)
+        r2 = self.client.get(reverse("ticket_list"), {"page": 2})
+        self.assertEqual(r2.context["page_obj"].number, 2)
+        self.assertGreater(len(r2.context["tickets"]), 0)
+
+    def test_detalle_muestra_la_lista_y_conserva_filtros_al_guardar(self):
+        url = reverse("ticket_detail", args=[self.urgente.token]) + "?view=open&sla=late"
+        r = self.client.get(url)
+        self.assertEqual(r.context["filters"]["sla"], "late")
+        self.assertContains(r, 'aria-current="true"')
+        r = self.client.post(url, {"action": "update_priority", "priority_id": str(self.low.pk)})
+        self.assertEqual(r["Location"], url)
+
+    def test_contadores_de_la_barra_lateral(self):
+        nav = self.client.get(reverse("dashboard")).context["nav"]
+        self.assertEqual(nav["late"], 1)
+        self.assertEqual(nav["unbilled"], 1)
+        self.assertEqual(int(nav["unbilled_total"]), 20000)
+
+    def test_inicio_carga_con_datos(self):
+        r = self.client.get(reverse("dashboard"))
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(len(r.context["weeks"]), 8)
+        self.assertEqual(sum(w["count"] for w in r.context["weeks"]), Ticket.objects.count())
+        self.assertTrue(any(a["ticket"] == self.urgente for a in r.context["attention"]))
+        # La altura de las barras va al CSS: con es-cl un float saldría "40,0%" (inválido).
+        self.assertNotContains(r, ",0%")
+        self.assertEqual(r.context["axis_max"] % 2, 0)
+
+
+class AccionesMasivasTests(Fase2Base):
+    def setUp(self):
+        super().setUp()
+        self.client.force_login(self.staff)
+        mail.outbox = []
+
+    def test_cambiar_estado_avisando(self):
+        r = self.client.post(reverse("ticket_bulk"), {
+            "tokens": [self.t_ana.token, self.t_otro.token], "bulk_action": "status",
+            "status_id": str(self.closed.pk), "notify": "1", "next": "/tickets/?view=open",
+        })
+        self.assertEqual(r["Location"], "/tickets/?view=open")
+        self.assertEqual(Ticket.objects.filter(status=self.closed).count(), 2)
+        self.assertEqual(len(mail.outbox), 2)
+        self.assertEqual(TicketEvent.objects.filter(kind="status").count(), 2)
+
+    def test_cambiar_estado_sin_avisar(self):
+        self.client.post(reverse("ticket_bulk"), {
+            "tokens": [self.t_ana.token], "bulk_action": "status", "status_id": str(self.closed.pk),
+        })
+        self.assertEqual(mail.outbox, [])
+
+    def test_marcar_facturado(self):
+        self.client.post(reverse("ticket_bulk"), {"tokens": [self.t_ana.token, self.t_otro.token], "bulk_action": "billed"})
+        self.assertEqual(Ticket.objects.filter(is_billed=True).count(), 2)
+
+    def test_next_externo_se_ignora(self):
+        r = self.client.post(reverse("ticket_bulk"), {"tokens": [self.t_ana.token], "bulk_action": "billed",
+                                                      "next": "https://evil.example.com/"})
+        self.assertEqual(r["Location"], reverse("ticket_list"))
+
+    def test_sin_seleccion(self):
+        r = self.client.post(reverse("ticket_bulk"), {"bulk_action": "billed"}, follow=True)
+        self.assertContains(r, "No marcaste ningún ticket")
+
+    def test_requiere_login_y_post(self):
+        self.client.logout()
+        self.assertEqual(self.client.post(reverse("ticket_bulk"), {}).status_code, 302)
+        self.client.force_login(self.staff)
+        self.assertEqual(self.client.get(reverse("ticket_bulk")).status_code, 405)

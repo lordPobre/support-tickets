@@ -1,0 +1,12 @@
+{
+  "name": "soporteapp-estilos",
+  "private": true,
+  "description": "Compila static/css/app.css desde static_src/input.css. El CSS compilado se versiona: el servidor no necesita Node.",
+  "scripts": {
+    "build:css": "tailwindcss -c tailwind.config.js -i static_src/input.css -o static/css/app.css --minify",
+    "watch:css": "tailwindcss -c tailwind.config.js -i static_src/input.css -o static/css/app.css --watch"
+  },
+  "devDependencies": {
+    "tailwindcss": "3.4.17"
+  }
+}

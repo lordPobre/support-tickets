@@ -1,199 +1,153 @@
-<!DOCTYPE html>
+{% load static ui %}<!DOCTYPE html>
 <html lang="es" class="h-full">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>{% block title %}Sistema de Soporte{% endblock %}</title>
-  <script src="https://cdn.tailwindcss.com"></script>
-  <script>
-    tailwind.config = {
-      theme: {
-        extend: {
-          colors: {
-            brand: { 50:'#eef2ff',100:'#e0e7ff',500:'#6366f1',600:'#4f46e5',700:'#4338ca',800:'#3730a3',900:'#312e81' }
-          },
-          fontFamily: {
-            sans: ['"Inter"','ui-sans-serif','system-ui'],
-            mono: ['"JetBrains Mono"','monospace'],
-          }
-        }
-      }
-    }
-  </script>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet" />
-  <style>
-    .status-dot { display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px; }
-    #sidebar { transition: transform 0.25s ease; }
-    #overlay { transition: opacity 0.25s ease; }
-  </style>
+  <title>{% block title %}SoporteApp{% endblock %}</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="{% static 'css/app.css' %}" />
   {% block extra_head %}{% endblock %}
 </head>
 <body class="h-full bg-slate-50 font-sans antialiased">
 
 {% block layout %}
-<div class="flex h-full min-h-screen">
+{% with un=request.resolver_match.url_name v=request.GET.view|default:"open" s=request.GET.sla %}
+<div class="min-h-full lg:flex">
 
-  <!-- ── Overlay móvil ── -->
-  <div id="overlay"
-       class="fixed inset-0 bg-black/50 z-20 hidden lg:hidden"
-       onclick="closeSidebar()"></div>
+  <div id="overlay" class="fixed inset-0 z-30 hidden bg-slate-900/50 lg:hidden" onclick="closeSidebar()"></div>
 
-  <!-- ── Sidebar ── -->
-  <aside id="sidebar"
-         class="fixed lg:static inset-y-0 left-0 z-30
-                w-64 bg-slate-900 text-white flex flex-col flex-shrink-0
-                -translate-x-full lg:translate-x-0">
+  <!-- ── Barra lateral ── -->
+  <aside id="sidebar" aria-label="Navegación principal"
+         class="fixed inset-y-0 left-0 z-40 flex w-64 -translate-x-full flex-col gap-4 overflow-y-auto border-r border-slate-200 bg-white px-3 py-4 transition-transform duration-200 lg:sticky lg:top-0 lg:h-screen lg:translate-x-0">
 
-    <!-- Logo -->
-    <div class="px-6 py-5 border-b border-slate-700 flex items-center justify-between">
-      <div class="flex items-center gap-3">
-        <div class="w-8 h-8 bg-brand-600 rounded-lg flex items-center justify-center flex-shrink-0">
-          <svg class="w-5 h-5 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
-          </svg>
-        </div>
-        <div>
-          <p class="font-semibold text-sm leading-tight">SoporteApp</p>
-          <p class="text-slate-400 text-xs">Panel Interno</p>
-        </div>
+    <div class="flex items-center gap-2.5 px-2">
+      <div class="flex h-8 w-8 items-center justify-center rounded-lg bg-brand-600 text-[15px] font-bold text-white">P</div>
+      <div class="flex flex-col leading-tight">
+        <span class="text-sm font-semibold">SoporteApp</span>
+        <span class="text-xs text-slate-600">Perseus Technology</span>
       </div>
-      <!-- Botón cerrar en móvil -->
-      <button onclick="closeSidebar()" class="lg:hidden text-slate-400 hover:text-white p-1">
-        <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/>
-        </svg>
-      </button>
+      <button type="button" onclick="closeSidebar()" class="btn-ghost btn-sm ml-auto lg:hidden" aria-label="Cerrar menú">{% icon "x" "w-5 h-5" %}</button>
     </div>
 
-    <!-- Nav -->
-    <nav class="flex-1 px-4 py-4 space-y-1">
-      <a href="{% url 'dashboard' %}" onclick="closeSidebar()"
-         class="flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition
-         {% if request.resolver_match.url_name == 'dashboard' %}bg-brand-600 text-white{% else %}text-slate-300 hover:bg-slate-800 hover:text-white{% endif %}">
-        <svg class="w-5 h-5 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6" />
-        </svg>
-        Dashboard
-      </a>
-      <a href="{% url 'ticket_list' %}" onclick="closeSidebar()"
-         class="flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition
-         {% if request.resolver_match.url_name == 'ticket_list' or request.resolver_match.url_name == 'ticket_detail' %}bg-brand-600 text-white{% else %}text-slate-300 hover:bg-slate-800 hover:text-white{% endif %}">
-        <svg class="w-5 h-5 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" />
-        </svg>
-        Todos los Tickets
-      </a>
-      <a href="{% url 'ticket_list' %}?sla=pending" onclick="closeSidebar()"
-         class="flex items-center gap-3 pl-11 pr-3 py-2 rounded-lg text-sm transition
-         {% if request.resolver_match.url_name == 'ticket_list' and request.GET.sla == 'pending' %}bg-slate-800 text-white{% else %}text-slate-300 hover:bg-slate-800 hover:text-white{% endif %}">
-        Sin responder
-      </a>
-      <a href="{% url 'ticket_list' %}?sla=late" onclick="closeSidebar()"
-         class="flex items-center gap-3 pl-11 pr-3 py-2 rounded-lg text-sm transition
-         {% if request.resolver_match.url_name == 'ticket_list' and request.GET.sla == 'late' %}bg-slate-800 text-white{% else %}text-slate-300 hover:bg-slate-800 hover:text-white{% endif %}">
-        Fuera de SLA
-      </a>
-      <a href="{% url 'inventory_list' %}" onclick="closeSidebar()"
-         class="flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition
-         {% if request.resolver_match.url_name == 'inventory_list' or request.resolver_match.url_name == 'inventory_detail' %}bg-brand-600 text-white{% else %}text-slate-300 hover:bg-slate-800 hover:text-white{% endif %}">
-        <svg class="w-5 h-5 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z"/>
-        </svg>
-        Inventario
-      </a>
-      <a href="{% url 'admin:index' %}"
-         class="flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium text-slate-300 hover:bg-slate-800 hover:text-white transition">
-        <svg class="w-5 h-5 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
-          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
-        </svg>
-        Administración
+    <form action="{% url 'ticket_list' %}" method="get" role="search" class="relative">
+      <input type="hidden" name="view" value="all" />
+      <label for="nav-search" class="sr-only">Buscar tickets</label>
+      <span class="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-500">{% icon "search" "w-4 h-4" %}</span>
+      <input id="nav-search" name="q" type="search" value="{{ request.GET.q }}" placeholder="Token, asunto o persona"
+             class="field pl-9" autocomplete="off" />
+    </form>
+
+    <nav aria-label="Principal" class="flex flex-col gap-0.5">
+      <a href="{% url 'dashboard' %}" class="nav-link" {% if un == "dashboard" %}aria-current="page"{% endif %}>
+        {% icon "home" %} Inicio
       </a>
     </nav>
 
-    <!-- Usuario -->
-    <div class="px-4 py-4 border-t border-slate-700">
-      {% if user.is_authenticated %}
-      <div class="flex items-center gap-3 mb-3">
-        <div class="w-8 h-8 bg-slate-600 rounded-full flex items-center justify-center text-sm font-semibold flex-shrink-0">
-          {{ user.username|first|upper }}
-        </div>
-        <div class="flex-1 min-w-0">
-          <p class="text-sm font-medium text-white truncate">{{ user.username }}</p>
-          <p class="text-xs text-slate-400 truncate">{{ user.email }}</p>
-        </div>
+    {% if un == "ticket_list" or un == "ticket_detail" %}{% firstof "1" as in_tickets %}{% endif %}
+    <nav aria-label="Bandeja" class="flex flex-col gap-0.5">
+      <span class="nav-section">Bandeja</span>
+      <a href="{% url 'ticket_list' %}?sla=pending" class="nav-link" {% if in_tickets and s == "pending" %}aria-current="page"{% endif %}>
+        {% icon "inbox" %} Sin responder
+        {% if nav.pending %}<span class="ml-auto rounded-full bg-brand-600 px-1.5 text-xs font-semibold text-white">{{ nav.pending }}</span>{% endif %}
+      </a>
+      <a href="{% url 'ticket_list' %}?sla=today" class="nav-link" {% if in_tickets and s == "today" %}aria-current="page"{% endif %}>
+        {% icon "clock" %} Vencen hoy
+        {% if nav.today %}<span class="ml-auto rounded-full bg-red-50 px-1.5 text-xs font-semibold text-red-700">{{ nav.today }}</span>{% endif %}
+      </a>
+      <a href="{% url 'ticket_list' %}?sla=late" class="nav-link" {% if in_tickets and s == "late" %}aria-current="page"{% endif %}>
+        {% icon "alert" %} Fuera de SLA
+        {% if nav.late %}<span class="ml-auto rounded-full bg-red-600 px-1.5 text-xs font-semibold text-white">{{ nav.late }}</span>{% endif %}
+      </a>
+      <a href="{% url 'ticket_list' %}?view=waiting" class="nav-link" {% if in_tickets and v == "waiting" and not s %}aria-current="page"{% endif %}>
+        {% icon "pause" %} Esperando cliente <span class="nav-count">{{ nav.waiting }}</span>
+      </a>
+      <a href="{% url 'ticket_list' %}" class="nav-link" {% if in_tickets and v == "open" and not s and not request.GET.q %}aria-current="page"{% endif %}>
+        {% icon "list" %} Abiertos <span class="nav-count">{{ nav.open }}</span>
+      </a>
+      <a href="{% url 'ticket_list' %}?view=all" class="nav-link" {% if in_tickets and v == "all" and not s %}aria-current="page"{% endif %}>
+        {% icon "file" %} Todos
+      </a>
+    </nav>
+
+    <nav aria-label="Cobro" class="flex flex-col gap-0.5">
+      <span class="nav-section">Cobro</span>
+      <a href="{% url 'ticket_list' %}?view=unbilled" class="nav-link" {% if in_tickets and v == "unbilled" %}aria-current="page"{% endif %}>
+        {% icon "receipt" %} Por cobrar
+        <span class="ml-auto text-xs font-semibold tabular-nums text-emerald-700">{{ nav.unbilled_total|clp }}</span>
+      </a>
+    </nav>
+
+    <nav aria-label="Gestión" class="flex flex-col gap-0.5">
+      <span class="nav-section">Gestión</span>
+      <a href="{% url 'inventory_list' %}" class="nav-link" {% if un == "inventory_list" or un == "inventory_detail" or un == "inventory_add" or un == "inventory_edit" %}aria-current="page"{% endif %}>
+        {% icon "package" %} Inventario
+      </a>
+      <a href="{% url 'admin:tickets_company_changelist' %}" class="nav-link">{% icon "building" %} Empresas</a>
+      <a href="{% url 'admin:index' %}" class="nav-link">{% icon "settings" %} Administración</a>
+    </nav>
+
+    <div class="mt-auto flex items-center gap-2.5 border-t border-slate-200 px-2 pt-3">
+      <div class="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full bg-brand-100 text-[13px] font-semibold text-brand-800">
+        {{ user.get_full_name|default:user.username|make_list|first|upper }}
+      </div>
+      <div class="flex min-w-0 flex-1 flex-col">
+        <span class="truncate text-[13px] font-semibold">{{ user.get_full_name|default:user.username }}</span>
+        <span class="truncate text-xs text-slate-600">{{ user.email }}</span>
       </div>
       <form method="post" action="{% url 'logout' %}">
         {% csrf_token %}
-        <button type="submit" class="block w-full text-center text-xs text-slate-400 hover:text-white transition py-1">
-          Cerrar sesión
-        </button>
+        <button type="submit" class="btn-ghost btn-sm" aria-label="Cerrar sesión" title="Cerrar sesión">{% icon "logout" "w-4 h-4" %}</button>
       </form>
-      {% else %}
-      <a href="{% url 'login' %}" class="block w-full text-center text-xs text-slate-400 hover:text-white transition py-1">
-        Iniciar sesión
-      </a>
-      {% endif %}
     </div>
   </aside>
 
-  <div class="flex-1 flex flex-col min-w-0 lg:ml-0">
-
-    <header class="lg:hidden bg-white border-b border-slate-100 px-4 py-3 flex items-center justify-between sticky top-0 z-10 shadow-sm">
-      <button onclick="openSidebar()" class="p-2 rounded-lg text-slate-600 hover:bg-slate-100 transition">
-        <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16M4 18h16"/>
-        </svg>
-      </button>
-      <div class="flex items-center gap-2">
-        <div class="w-6 h-6 bg-brand-600 rounded-md flex items-center justify-center">
-          <svg class="w-4 h-4 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/>
-          </svg>
-        </div>
-        <span class="font-semibold text-slate-800 text-sm">SoporteApp</span>
-      </div>
-      <div class="w-9"></div>
+  <!-- ── Contenido ── -->
+  <div class="flex min-w-0 flex-1 flex-col">
+    <header class="sticky top-0 z-20 flex items-center gap-3 border-b border-slate-200 bg-white px-4 py-2.5 lg:hidden">
+      <button type="button" onclick="openSidebar()" class="btn-ghost btn-sm" aria-label="Abrir menú">{% icon "menu" "w-5 h-5" %}</button>
+      <span class="text-sm font-semibold">SoporteApp</span>
     </header>
 
-    <main class="flex-1 overflow-auto">
-      {% if messages %}
-      <div class="px-4 lg:px-8 pt-4">
-        {% for message in messages %}
-        <div class="mb-2 px-4 py-3 rounded-lg text-sm font-medium
-          {% if message.tags == 'error' %}bg-red-50 text-red-700 border border-red-200
-          {% elif message.tags == 'success' %}bg-green-50 text-green-700 border border-green-200
-          {% else %}bg-blue-50 text-blue-700 border border-blue-200{% endif %}">
-          {{ message }}
-        </div>
-        {% endfor %}
+    {% if messages %}
+    <div class="space-y-2 px-4 pt-4 lg:px-6" id="flash">
+      {% for message in messages %}
+      <div role="status" class="flex items-start gap-2 rounded-lg border px-4 py-3 text-sm font-medium
+        {% if message.tags == 'error' %}border-red-200 bg-red-50 text-red-800{% elif message.tags == 'success' %}border-emerald-200 bg-emerald-50 text-emerald-800 js-autohide{% else %}border-brand-200 bg-brand-50 text-brand-900{% endif %}">
+        <span class="flex-1">{{ message }}</span>
+        <button type="button" class="opacity-70 hover:opacity-100" onclick="this.parentElement.remove()" aria-label="Cerrar aviso">{% icon "x" "w-4 h-4" %}</button>
       </div>
-      {% endif %}
-      {% block content %}{% endblock %}
-    </main>
+      {% endfor %}
+    </div>
+    {% endif %}
+
+    <main id="main" class="min-w-0 flex-1">{% block content %}{% endblock %}</main>
   </div>
 </div>
+{% endwith %}
 {% endblock layout %}
 
 <script>
   function openSidebar() {
-    document.getElementById('sidebar').classList.remove('-translate-x-full');
-    document.getElementById('overlay').classList.remove('hidden');
+    document.getElementById('sidebar')?.classList.remove('-translate-x-full');
+    document.getElementById('overlay')?.classList.remove('hidden');
     document.body.style.overflow = 'hidden';
   }
   function closeSidebar() {
-    document.getElementById('sidebar').classList.add('-translate-x-full');
-    document.getElementById('overlay').classList.add('hidden');
+    document.getElementById('sidebar')?.classList.add('-translate-x-full');
+    document.getElementById('overlay')?.classList.add('hidden');
     document.body.style.overflow = '';
   }
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeSidebar(); });
 
+  // Los avisos de éxito se van solos; los de error quedan hasta cerrarlos.
   setTimeout(() => {
-    document.querySelectorAll('.fixed .rounded-xl').forEach(el => {
-      el.style.opacity = '0';
-      el.style.transition = 'opacity 0.5s';
-      setTimeout(() => el.remove(), 500);
+    document.querySelectorAll('.js-autohide, .fixed .rounded-xl').forEach(el => {
+      el.style.transition = 'opacity .4s'; el.style.opacity = '0';
+      setTimeout(() => el.remove(), 400);
     });
-  }, 4000);
+  }, 5000);
 </script>
 {% block extra_js %}{% endblock %}
 </body>

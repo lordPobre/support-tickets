@@ -26,6 +26,7 @@ ENV/
 # Django
 *.sqlite3
 /staticfiles/
+node_modules/
 /media/
 local_settings.py
 db.sqlite3
