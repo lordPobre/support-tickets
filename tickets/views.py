@@ -1,3 +1,4 @@
+from datetime import datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from urllib.parse import urlencode
 
@@ -7,10 +8,12 @@ from django.contrib.auth.decorators import login_required
 from django.contrib.auth.hashers import make_password
 from django.contrib.auth.views import LoginView
 from django.core.cache import cache
-from django.db.models import Sum, Count, Q, F
+from django.core.paginator import Paginator
+from django.db.models import Case, Count, F, IntegerField, Max, Q, Sum, Value, When
 from django.http import HttpResponse
 from django.shortcuts import render, get_object_or_404, redirect
 from django.urls import reverse
+from django.views.decorators.http import require_POST
 from django.utils import timezone
 from django.utils.dateparse import parse_date
 from django.utils.html import format_html
@@ -82,9 +85,12 @@ class RateLimitedLoginView(LoginView):
 #  FILTROS DE TICKETS (lista, Excel y PDF de cobro)
 # ─────────────────────────────────────────────────────────────
 
-def _filter_tickets(request):
+def _filter_tickets(request, default_view="all"):
     """
     Aplica los filtros de la lista de tickets.
+
+    default_view: la bandeja abre en "open" (abiertos); los exportes reciben la
+    vista explícita en la URL, así nunca difieren de lo que se ve.
 
     La usan la lista, el Excel y el PDF de cobro, así lo que se exporta o se
     cobra es exactamente lo que se ve en pantalla. Valores inválidos en la URL
@@ -134,6 +140,25 @@ def _filter_tickets(request):
             Q(requester_name__icontains=q) | Q(requester_email__icontains=q)
         )
 
+    # Vista guardada (barra lateral). Un filtro de estado explícito manda sobre
+    # "abiertos"/"esperando", si no elegir "Resuelto" dejaría la lista vacía.
+    view = request.GET.get("view", "").strip() or default_view
+    if view not in TICKET_VIEWS or (filters["status"].isdigit() and view in ("open", "waiting")):
+        view = "all" if filters["status"].isdigit() else default_view
+    filters["view"] = view
+    if view == "open":
+        tickets = tickets.exclude(status__is_closed_state=True)
+    elif view == "waiting":
+        tickets = tickets.filter(status__slug="waiting-client")
+    elif view == "unbilled":
+        tickets = tickets.filter(status__is_closed_state=True, is_billed=False)
+    if view in ("open", "waiting"):
+        # Primero lo que espera respuesta, por vencimiento; después lo ya respondido
+        tickets = tickets.annotate(
+            needs_reply=Case(When(first_response_at__isnull=True, then=Value(0)),
+                             default=Value(1), output_field=IntegerField())
+        ).order_by("needs_reply", F("sla_due_at").asc(nulls_last=True), "-created_at")
+
     # SLA de primera respuesta: solo tickets abiertos que aún no tienen respuesta
     if filters["sla"] in SLA_FILTERS:
         pending = tickets.filter(first_response_at__isnull=True).exclude(status__is_closed_state=True)
@@ -156,6 +181,52 @@ SLA_FILTERS = {
     "late":    "Fuera de SLA",
 }
 
+TICKET_VIEWS = {
+    "open":     "Abiertos",
+    "waiting":  "Esperando cliente",
+    "unbilled": "Resueltos por cobrar",
+    "all":      "Todos",
+}
+
+ADVANCED_FILTERS = ("company", "status", "priority", "category", "billed", "date_from", "date_to")
+LIST_PAGE_SIZE = 50
+
+
+def filters_querystring(filters, **overrides):
+    """Querystring con los filtros efectivos (incluida la vista), para links y exportes."""
+    data = {**filters, **overrides}
+    return urlencode({k: v for k, v in data.items() if v})
+
+
+def _list_title(filters):
+    if filters["q"]:
+        return f"Resultados para «{filters['q']}»"
+    if filters["sla"]:
+        return SLA_FILTERS[filters["sla"]]
+    return TICKET_VIEWS[filters["view"]]
+
+
+def _list_context(request, filters, tickets):
+    page_obj = Paginator(tickets, LIST_PAGE_SIZE).get_page(request.GET.get("page"))
+    return {
+        "page_obj": page_obj,
+        "tickets": page_obj.object_list,
+        "filters": filters,
+        "filters_qs": filters_querystring(filters),
+        "list_title": _list_title(filters),
+        "advanced_active": any(filters[k] for k in ADVANCED_FILTERS),
+        "companies": Company.objects.filter(is_active=True),
+        "statuses": TicketStatus.objects.all(),
+        "priorities": TicketPriority.objects.all(),
+        "category_choices": Ticket.CATEGORY_CHOICES,
+        "sla_choices": SLA_FILTERS.items(),
+        "view_tabs": [
+            {"key": key, "label": label, "active": filters["view"] == key and not filters["sla"],
+             "qs": filters_querystring(filters, view=key, sla="")}
+            for key, label in TICKET_VIEWS.items()
+        ],
+    }
+
 
 # ─────────────────────────────────────────────────────────────
 #  INTERNAL DASHBOARD (requires login)
@@ -163,53 +234,132 @@ SLA_FILTERS = {
 
 @login_required
 def dashboard(request):
+    now = timezone.now()
     tickets = Ticket.objects.select_related("company", "status", "priority")
-    total = tickets.count()
-    open_tickets = tickets.exclude(status__is_closed_state=True).count()
-    billed_total = tickets.filter(is_billed=True).aggregate(s=Sum("assigned_value"))["s"] or 0
-    unbilled_total = (
-        tickets.filter(is_billed=False)
-        .exclude(assigned_value__isnull=True)
-        .aggregate(s=Sum("assigned_value"))["s"] or 0
-    )
-    recent_tickets = tickets.order_by("-created_at")[:10]
-    all_tickets = tickets.order_by("-created_at").select_related("company", "status", "priority")
-    statuses = TicketStatus.objects.annotate(count=Count("tickets"))
-    companies_stats = (
+    open_q = ~Q(status__is_closed_state=True)
+    unanswered = tickets.filter(open_q, first_response_at__isnull=True)
+
+    # Cumplimiento del SLA de primera respuesta en los últimos 30 días
+    # (cuenta los respondidos y los que ya vencieron sin respuesta)
+    sla_base = tickets.filter(
+        created_at__gte=now - timedelta(days=30), sla_due_at__isnull=False
+    ).filter(Q(first_response_at__isnull=False) | Q(sla_due_at__lt=now))
+    sla_total = sla_base.count()
+    sla_met = sla_base.filter(first_response_at__lte=F("sla_due_at")).count()
+
+    # Lo que necesita atención ahora, en orden de urgencia
+    attention = []
+    for t in unanswered.filter(sla_due_at__lt=now).order_by("sla_due_at")[:5]:
+        attention.append({"tag": "Fuera de SLA", "classes": "bg-red-50 text-red-700", "ticket": t,
+                          "meta": f"{t.company.name} · {t.token} · {t.sla['label'].lower()}"})
+    for t in unanswered.filter(sla_due_at__gte=now, sla_due_at__lte=now + timedelta(hours=2)).order_by("sla_due_at")[:3]:
+        attention.append({"tag": "Vence pronto", "classes": "bg-amber-50 text-amber-800", "ticket": t,
+                          "meta": f"{t.company.name} · {t.token} · {t.sla['label'].lower()}"})
+    for t in tickets.filter(status__slug="waiting-client", updated_at__lt=now - timedelta(days=3)).order_by("updated_at")[:3]:
+        days = (now - t.updated_at).days
+        attention.append({"tag": f"Esperando {days} días", "classes": "bg-violet-50 text-violet-700", "ticket": t,
+                          "meta": f"{t.company.name} · {t.token} · el cliente no ha respondido"})
+    unvalued = tickets.filter(status__is_closed_state=True, is_billed=False, assigned_value__isnull=True).count()
+
+    # Tickets creados por semana (8 semanas, lunes a domingo, hora de Chile)
+    today = timezone.localdate()
+    first_monday = today - timedelta(days=today.weekday()) - timedelta(weeks=7)
+    weeks = [{"start": first_monday + timedelta(weeks=i), "count": 0} for i in range(8)]
+    start_dt = timezone.make_aware(datetime.combine(first_monday, datetime.min.time()))
+    for created in Ticket.objects.filter(created_at__gte=start_dt).values_list("created_at", flat=True):
+        idx = (timezone.localtime(created).date() - first_monday).days // 7
+        if 0 <= idx < 8:
+            weeks[idx]["count"] += 1
+    peak = max(w["count"] for w in weeks)
+    # Tope del eje: 4, 10 o el múltiplo de 10 siguiente, para que la línea del
+    # medio caiga siempre en un número entero.
+    axis_max = 4 if peak <= 4 else -(-peak // 10) * 10
+    for w in weeks:
+        # Texto con punto decimal: con LANGUAGE_CODE es-cl un float se mostraría
+        # "40,0" y el CSS height:40,0% sería inválido (barra invisible).
+        w["pct"] = f"{100 * w['count'] / axis_max:.1f}"
+
+    month_start = timezone.make_aware(datetime.combine(today.replace(day=1), datetime.min.time()))
+    companies = (
         Company.objects.filter(is_active=True)
         .annotate(
-            ticket_count=Count("tickets"),
-            open_count=Count("tickets", filter=Q(tickets__status__is_closed_state=False)),
-            pending_value=Sum("tickets__assigned_value", filter=Q(tickets__is_billed=False)),
+            open_count=Count("tickets", filter=~Q(tickets__status__is_closed_state=True)),
+            late_count=Count("tickets", filter=Q(tickets__first_response_at__isnull=True, tickets__sla_due_at__lt=now)
+                             & ~Q(tickets__status__is_closed_state=True)),
+            resolved_month=Count("tickets", filter=Q(tickets__closed_at__gte=month_start)),
+            unbilled_value=Sum("tickets__assigned_value",
+                               filter=Q(tickets__status__is_closed_state=True, tickets__is_billed=False)),
+            last_ticket=Max("tickets__created_at"),
         )
-        .order_by("-ticket_count")[:8]
+        .order_by("-open_count", "name")
     )
+
     context = {
-        "total": total,
-        "open_tickets": open_tickets,
-        "billed_total": billed_total,
-        "unbilled_total": unbilled_total,
-        "recent_tickets": recent_tickets,
-        "all_tickets": all_tickets,
-        "statuses": statuses,
-        "companies_stats": companies_stats,
+        "attention": attention,
+        "attention_count": len(attention) + (1 if unvalued else 0),
+        "unvalued": unvalued,
+        "sla_pct": round(100 * sla_met / sla_total) if sla_total else None,
+        "sla_met": sla_met,
+        "sla_total": sla_total,
+        "weeks": weeks,
+        "axis_max": axis_max,
+        "axis_mid": axis_max // 2,
+        "companies": companies,
+        "today": today,
     }
     return render(request, "tickets/dashboard.html", context)
 
 
 @login_required
 def ticket_list(request):
-    tickets, filters = _filter_tickets(request)
-    context = {
-        "tickets": tickets,
-        "companies": Company.objects.filter(is_active=True),
-        "statuses": TicketStatus.objects.all(),
-        "priorities": TicketPriority.objects.all(),
-        "category_choices": Ticket.CATEGORY_CHOICES,
-        "sla_choices": SLA_FILTERS.items(),
-        "filters": filters,
-    }
-    return render(request, "tickets/ticket_list.html", context)
+    tickets, filters = _filter_tickets(request, default_view="open")
+    return render(request, "tickets/ticket_list.html", _list_context(request, filters, tickets))
+
+
+@login_required
+@require_POST
+def ticket_bulk(request):
+    """Acciones sobre varios tickets marcados en la bandeja."""
+    next_url = _safe_next(request, request.POST.get("next", "")) or reverse("ticket_list")
+    tokens = request.POST.getlist("tokens")
+    tickets = list(Ticket.objects.select_related("company", "status", "priority").filter(token__in=tokens))
+    if not tickets:
+        messages.error(request, "No marcaste ningún ticket.")
+        return redirect(next_url)
+
+    actor = _actor(request)
+    action = request.POST.get("bulk_action", "")
+    if action == "status":
+        status = _get_status(request.POST.get("status_id"))
+        if not status:
+            messages.error(request, "Elige un estado.")
+            return redirect(next_url)
+        notify = request.POST.get("notify") == "1" and status.notify_client
+        changed = emailed = 0
+        for ticket in tickets:
+            if apply_status(ticket, status, actor):
+                changed += 1
+                if notify:
+                    ticket.send_status_update_email(status.name)
+                    emailed += 1
+        msg = f"{changed} ticket(s) pasaron a {status.name}."
+        if emailed:
+            msg += f" Se avisó a {emailed} cliente(s)."
+        messages.success(request, msg)
+    elif action in ("billed", "unbilled"):
+        flag = action == "billed"
+        changed = 0
+        for ticket in tickets:
+            if ticket.is_billed != flag:
+                ticket.is_billed = flag
+                ticket.save(update_fields=["is_billed"])
+                ticket.log_event("billed", "Marcado como facturado" if flag else "Desmarcado como facturado",
+                                 actor=actor)
+                changed += 1
+        messages.success(request, f"{changed} ticket(s) {'marcados' if flag else 'desmarcados'} como facturados.")
+    else:
+        messages.error(request, "Acción no reconocida.")
+    return redirect(next_url)
 
 
 def _actor(request):
@@ -286,7 +436,7 @@ def ticket_detail(request, token):
                 if changed:
                     msg += f" Estado: {new_status.name}."
                 messages.success(request, msg)
-                return redirect("ticket_detail", token=token)
+                return redirect(request.get_full_path())
 
         elif action == "update_value":
             value = request.POST.get("assigned_value", "").strip()
@@ -304,7 +454,7 @@ def ticket_detail(request, token):
                 messages.success(request, "Valor actualizado.")
             except InvalidOperation:
                 messages.error(request, "Valor inválido.")
-            return redirect("ticket_detail", token=token)
+            return redirect(request.get_full_path())
 
         elif action == "update_status":
             status = _get_status(request.POST.get("status_id"))
@@ -316,7 +466,7 @@ def ticket_detail(request, token):
                     messages.success(request, f"Estado cambiado a {status.name}. Se avisó al cliente.")
                 else:
                     messages.success(request, f"Estado cambiado a {status.name}.")
-            return redirect("ticket_detail", token=token)
+            return redirect(request.get_full_path())
 
         elif action == "update_priority":
             priority_id = request.POST.get("priority_id", "")
@@ -329,7 +479,7 @@ def ticket_detail(request, token):
                 ticket.save(update_fields=["priority"])  # save() recalcula el vencimiento del SLA
                 ticket.log_event("priority", f"Prioridad: {old_name} → {priority.name}", actor=actor)
                 messages.success(request, f"Prioridad cambiada a {priority.name}. El SLA se recalculó.")
-            return redirect("ticket_detail", token=token)
+            return redirect(request.get_full_path())
 
         elif action == "toggle_billed":
             ticket.is_billed = not ticket.is_billed
@@ -339,7 +489,7 @@ def ticket_detail(request, token):
                 actor=actor,
             )
             messages.success(request, "Estado de facturación actualizado.")
-            return redirect("ticket_detail", token=token)
+            return redirect(request.get_full_path())
 
     # El textarea vive dentro de la caja del composer (que ya tiene borde y color por modo)
     comment_form.fields["message"].widget.attrs.update({
@@ -363,7 +513,10 @@ def ticket_detail(request, token):
         or TicketStatus.objects.filter(is_closed_state=True).order_by("order").first()
     )
 
-    context = {
+    # Vista dividida: a la izquierda la misma lista (y página) desde la que se abrió el ticket
+    list_tickets, list_filters = _filter_tickets(request, default_view="open")
+    context = _list_context(request, list_filters, list_tickets)
+    context.update({
         "ticket": ticket,
         "sla": ticket.sla_info(),
         "timeline": timeline,
@@ -372,7 +525,7 @@ def ticket_detail(request, token):
         "priorities": TicketPriority.objects.all(),
         "canned_responses": canned,
         "resolved_status": resolved_status,
-    }
+    })
     return render(request, "tickets/ticket_detail.html", context)
 
 

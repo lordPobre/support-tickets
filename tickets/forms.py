@@ -20,13 +20,11 @@ class MultipleFileField(forms.FileField):
         return result
 
 
-INPUT_CLASS = (
-    "w-full px-4 py-3 rounded-xl border border-slate-200 "
-    "focus:ring-2 focus:ring-indigo-500 focus:border-transparent "
-    "outline-none transition bg-white text-slate-800 placeholder-slate-400"
-)
+# Clase del sistema de diseño (static_src/input.css → .field). Un solo lugar para
+# el estilo de todos los campos del panel y del portal.
+INPUT_CLASS = "field"
 
-SELECT_CLASS = INPUT_CLASS + " cursor-pointer"
+SELECT_CLASS = "field cursor-pointer"
 
 
 class TicketPublicForm(forms.ModelForm):
@@ -72,7 +70,7 @@ class TicketPublicForm(forms.ModelForm):
             "description": forms.Textarea(attrs={
                 "placeholder": "Describe el problema con el mayor detalle posible...",
                 "rows": 5,
-                "class": INPUT_CLASS + " resize-none",
+                "class": INPUT_CLASS + " resize-y",
             }),
         }
         labels = {
@@ -128,7 +126,7 @@ class TicketCommentForm(forms.ModelForm):
             "message": forms.Textarea(attrs={
                 "placeholder": "Escribe tu respuesta...",
                 "rows": 4,
-                "class": INPUT_CLASS + " resize-none",
+                "class": INPUT_CLASS + " resize-y",
             })
         }
         labels = {"message": "Tu mensaje"}
@@ -166,17 +164,17 @@ class EquipmentForm(forms.ModelForm):
             "device_type": forms.Select(attrs={"class": SELECT_CLASS}),
             "brand": forms.TextInput(attrs={"placeholder": "Ej: Dell, HP, Lenovo", "class": INPUT_CLASS}),
             "model": forms.TextInput(attrs={"placeholder": "Ej: Latitude 5520", "class": INPUT_CLASS}),
-            "serial_number": forms.TextInput(attrs={"placeholder": "Ej: SN123456789", "class": INPUT_CLASS + " font-mono uppercase"}),
+            "serial_number": forms.TextInput(attrs={"placeholder": "Ej: SN123456789", "class": INPUT_CLASS + " font-mono uppercase placeholder:normal-case placeholder:font-sans"}),
             "year": forms.NumberInput(attrs={"placeholder": "Ej: 2022", "min": 1990, "max": 2030, "class": INPUT_CLASS}),
             "status": forms.Select(attrs={"class": SELECT_CLASS}),
             "assigned_to": forms.Select(attrs={"class": SELECT_CLASS, "id": "id_assigned_to"}),
             "specs": forms.Textarea(attrs={
                 "placeholder": "CPU: Intel i5 12a gen\nRAM: 16GB DDR4\nDisco: SSD 512GB",
-                "rows": 4, "class": INPUT_CLASS + " resize-none",
+                "rows": 4, "class": INPUT_CLASS + " resize-y",
             }),
             "notes": forms.Textarea(attrs={
                 "placeholder": "Observaciones adicionales...",
-                "rows": 3, "class": INPUT_CLASS + " resize-none",
+                "rows": 3, "class": INPUT_CLASS + " resize-y",
             }),
             "image": forms.FileInput(attrs={"class": "hidden", "id": "equipment-image-input",
                                             "accept": "image/*"}),
@@ -200,6 +198,7 @@ class EquipmentForm(forms.ModelForm):
         from .models import CompanyUser
         self.fields["assigned_to"].queryset = CompanyUser.objects.none()
         self.fields["assigned_to"].empty_label = "— Sin asignar —"
+        self.fields["company"].empty_label = "Elige una empresa"
         self.fields["assigned_to"].required = False
 
         # If editing or POST with company, filter assigned_to
