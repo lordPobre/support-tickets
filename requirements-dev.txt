@@ -1,7 +1,7 @@
 # Herramientas de calidad y seguridad (CI y desarrollo). El servidor no las necesita.
 #   pip install -r requirements.txt -r requirements-dev.txt
 # Versiones fijas para que el CI no cambie de un día para otro; Dependabot las actualiza.
-ruff==0.16.9
+ruff==0.17.6
 coverage==7.18.0; python_version >= "3.11"
 pip-audit==2.10.1; python_version >= "3.11"
 pypdf==6.17.0
