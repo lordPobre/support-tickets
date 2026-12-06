@@ -29,16 +29,30 @@
           </button>
           <button onclick="showTab('history')" id="tab-history"
             class="portal-tab px-4 py-1.5 rounded-md text-sm font-medium transition text-slate-500 hover:text-slate-700">
-            Historial
+            {% if portal_user and portal_user.is_manager %}Tickets de la empresa{% else %}Mis tickets{% endif %}
             {% if history_tickets %}
             <span class="ml-1 bg-indigo-100 text-indigo-600 text-xs font-semibold px-1.5 py-0.5 rounded-full">{{ history_tickets|length }}</span>
             {% endif %}
           </button>
         </div>
-        <a href="{% url 'portal_login' company.slug %}"
-           class="flex items-center gap-1.5 px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-medium rounded-lg transition">
-          🖥️ Inventario
-        </a>
+        {% if portal_user %}
+          {% if portal_user.is_manager %}
+          <a href="{% url 'portal_inventory' company.slug %}"
+             class="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-medium rounded-lg transition">
+            Inventario
+          </a>
+          {% endif %}
+          <span class="hidden sm:inline text-sm text-slate-600">{{ portal_user.name }}</span>
+          <a href="{% url 'portal_logout' company.slug %}"
+             class="px-3 py-1.5 text-sm text-slate-500 hover:text-red-600 hover:bg-red-50 rounded-lg transition">
+            Salir
+          </a>
+        {% else %}
+          <a href="{% url 'portal_login' company.slug %}"
+             class="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-medium rounded-lg transition">
+            Iniciar sesión
+          </a>
+        {% endif %}
       </div>
     </div>
   </header>
@@ -51,7 +65,7 @@
       {% if message.tags == 'error' %}bg-red-500 text-white
       {% elif message.tags == 'success' %}bg-emerald-500 text-white
       {% else %}bg-blue-500 text-white{% endif %}">
-      {{ message|safe }}
+      {{ message }}
     </div>
     {% endfor %}
   </div>
@@ -106,7 +120,11 @@
           <!-- Who are you -->
           <div>
             <h3 class="text-xs font-semibold text-slate-400 uppercase tracking-wider mb-3">1. ¿Quién eres?</h3>
-            {% if has_registered_users %}
+            {% if portal_user %}
+            <p class="text-sm text-slate-700">
+              Creando el ticket como <strong>{{ portal_user.name }}</strong> ({{ portal_user.email }}).
+            </p>
+            {% elif has_registered_users %}
             <div>
               <label class="block text-sm font-medium text-slate-600 mb-1.5">Selecciona tu nombre</label>
               {{ create_form.company_user }}
@@ -201,6 +219,20 @@
 
     <!-- ══ TAB: HISTORIAL ══ -->
     <div id="panel-history" class="hidden space-y-5">
+
+      {% if not portal_user %}
+      <div class="bg-white rounded-2xl border border-slate-100 shadow-sm px-6 py-12 text-center">
+        <h2 class="font-semibold text-slate-800 text-lg">Inicia sesión para ver tus tickets</h2>
+        <p class="text-slate-500 text-sm mt-2 max-w-md mx-auto">
+          El historial es privado: cada persona ve sus tickets y la jefatura ve los de toda la empresa.
+          Para consultar un ticket puntual, usa su código en la pestaña "Nuevo ticket".
+        </p>
+        <a href="{% url 'portal_login' company.slug %}?next={% url 'portal_home' company.slug %}%3Ftab%3Dhistory"
+           class="inline-block mt-5 px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold rounded-xl transition">
+          Iniciar sesión
+        </a>
+      </div>
+      {% else %}
 
       <!-- Filters -->
       <div class="bg-white rounded-2xl border border-slate-100 shadow-sm p-5">
@@ -308,6 +340,7 @@
           {% endfor %}
         </div>
       </div>
+      {% endif %}
     </div>
 
   </main>

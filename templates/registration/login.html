@@ -28,8 +28,12 @@
     <div class="bg-white rounded-2xl shadow-xl p-8">
       <h2 class="text-lg font-semibold text-slate-800 mb-6">Iniciar sesión</h2>
 
-      {% if form.errors %}
-      <div class="bg-red-50 text-red-700 text-sm px-4 py-3 rounded-lg mb-4 border border-red-100">
+      {% if lockout_error %}
+      <div class="bg-red-50 text-red-700 text-sm px-4 py-3 rounded-lg mb-4 border border-red-100" role="alert">
+        {{ lockout_error }}
+      </div>
+      {% elif form.errors %}
+      <div class="bg-red-50 text-red-700 text-sm px-4 py-3 rounded-lg mb-4 border border-red-100" role="alert">
         Usuario o contraseña incorrectos.
       </div>
       {% endif %}

@@ -4,8 +4,12 @@ from django.conf import settings
 from django.conf.urls.static import static
 from django.http import HttpResponse
 
+from tickets.views import RateLimitedLoginView
+
 urlpatterns = [
     path("admin/", admin.site.urls),
+    # Va antes de auth.urls para reemplazar su login por uno con bloqueo por intentos
+    path("accounts/login/", RateLimitedLoginView.as_view(), name="login"),
     path("accounts/", include("django.contrib.auth.urls")),
     path("health/", lambda request: HttpResponse("ok"), name="health"),
     path("", include("tickets.urls")),

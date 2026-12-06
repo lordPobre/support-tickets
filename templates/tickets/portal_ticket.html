@@ -27,6 +27,16 @@
   </header>
 
   <main class="max-w-3xl mx-auto px-6 py-8 space-y-5">
+    {% if messages %}
+    {% for message in messages %}
+    <div role="status" class="px-5 py-3 rounded-xl text-sm font-medium
+      {% if message.tags == 'error' %}bg-red-50 text-red-700 border border-red-200
+      {% else %}bg-emerald-50 text-emerald-800 border border-emerald-200{% endif %}">
+      {{ message }}
+    </div>
+    {% endfor %}
+    {% endif %}
+
     <div class="bg-white rounded-2xl border border-slate-100 shadow-sm p-6">
       <div class="flex flex-wrap items-center gap-2 mb-4">
         <code class="font-mono font-bold text-indigo-600 bg-indigo-50 px-3 py-1 rounded-lg text-sm tracking-wider">

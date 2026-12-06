@@ -231,7 +231,10 @@ class CompanyUserAdmin(admin.ModelAdmin):
         ("Información", {"fields": ("company", "name", "email", "position")}),
         ("Acceso al Portal", {
             "fields": ("is_active", "is_manager", "raw_password"),
-            "description": "Configura el acceso al inventario del portal público.",
+            "description": (
+                "Con contraseña, el usuario entra al portal y ve sus tickets. "
+                "Si además es jefatura, ve todos los tickets de la empresa y el inventario."
+            ),
         }),
         ("Fechas", {"fields": ("created_at",), "classes": ("collapse",)}),
     )

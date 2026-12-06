@@ -154,7 +154,7 @@
           {% if message.tags == 'error' %}bg-red-50 text-red-700 border border-red-200
           {% elif message.tags == 'success' %}bg-green-50 text-green-700 border border-green-200
           {% else %}bg-blue-50 text-blue-700 border border-blue-200{% endif %}">
-          {{ message|safe }}
+          {{ message }}
         </div>
         {% endfor %}
       </div>

@@ -1,10 +1,43 @@
 import os
 from pathlib import Path
 
+from django.core.exceptions import ImproperlyConfigured
+
 BASE_DIR = Path(__file__).resolve().parent.parent
 
-SECRET_KEY = os.environ.get("SECRET_KEY", "django-insecure-change-me-in-production")
+
+# ── Variables de entorno desde .env ───────────────────────────────────────────
+# En PythonAnywhere las variables del archivo WSGI no llegan a la consola
+# (migrate, createsuperuser, send_test_email...). Un archivo .env en la raíz del
+# proyecto sirve para ambos. Las variables ya definidas en el entorno ganan.
+def _load_env_file(path):
+    if not path.exists():
+        return
+    for raw_line in path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        key = key.strip()
+        if key.startswith("export "):
+            key = key[len("export "):].strip()
+        value = value.strip().strip('"').strip("'")
+        os.environ.setdefault(key, value)
+
+
+_load_env_file(BASE_DIR / ".env")
+
 DEBUG = os.environ.get("DEBUG", "False") == "True"
+
+SECRET_KEY = os.environ.get("SECRET_KEY", "")
+if not SECRET_KEY:
+    if DEBUG:
+        SECRET_KEY = "django-insecure-solo-para-desarrollo-local"
+    else:
+        raise ImproperlyConfigured(
+            "Falta SECRET_KEY. Defínela en el archivo .env del proyecto o en el WSGI. "
+            "Para desarrollo local usa DEBUG=True."
+        )
 
 # ── Hosts permitidos ──────────────────────────────────────────────────────────
 ALLOWED_HOSTS = os.environ.get("ALLOWED_HOSTS", "localhost,127.0.0.1").split(",")
@@ -68,10 +101,12 @@ if DATABASE_URL:
     import dj_database_url
     DATABASES = {"default": dj_database_url.parse(DATABASE_URL, conn_max_age=600)}
 else:
+    # SQLITE_PATH permite dejar la base fuera de la carpeta del repo
+    # (ej: /home/finanzas/data/db.sqlite3) para que un git pull nunca la toque.
     DATABASES = {
         "default": {
             "ENGINE": "django.db.backends.sqlite3",
-            "NAME": BASE_DIR / "db.sqlite3",
+            "NAME": os.environ.get("SQLITE_PATH", str(BASE_DIR / "db.sqlite3")),
         }
     }
 
@@ -96,10 +131,21 @@ _static_dir = BASE_DIR / "static"
 if _static_dir.exists():
     STATICFILES_DIRS = [_static_dir]
 
-STATICFILES_STORAGE = "whitenoise.storage.CompressedManifestStaticFilesStorage"
-
 MEDIA_URL = "/media/"
-MEDIA_ROOT = BASE_DIR / "media"
+# MEDIA_ROOT configurable por la misma razón que SQLITE_PATH.
+MEDIA_ROOT = Path(os.environ.get("MEDIA_ROOT", str(BASE_DIR / "media")))
+
+# Django 5.1 eliminó STATICFILES_STORAGE: la configuración va en STORAGES.
+# CompressedStaticFilesStorage comprime sin exigir manifest, así una vista no
+# falla si alguien olvida correr collectstatic después de un deploy.
+STORAGES = {
+    "default": {
+        "BACKEND": "django.core.files.storage.FileSystemStorage",
+    },
+    "staticfiles": {
+        "BACKEND": "whitenoise.storage.CompressedStaticFilesStorage",
+    },
+}
 
 # ── Cloudinary ────────────────────────────────────────────────────────────────
 _cloudinary_url = os.environ.get("CLOUDINARY_URL", "").strip()
@@ -131,6 +177,10 @@ EMAIL_BACKEND              = "django.core.mail.backends.console.EmailBackend"
 
 SITE_URL = os.environ.get("SITE_URL", "http://localhost:8000")
 
+# ── Bloqueo por intentos fallidos de login ────────────────────────────────────
+LOGIN_MAX_ATTEMPTS   = int(os.environ.get("LOGIN_MAX_ATTEMPTS", "5"))
+LOGIN_LOCKOUT_SECONDS = int(os.environ.get("LOGIN_LOCKOUT_SECONDS", str(15 * 60)))
+
 # ── Auth ──────────────────────────────────────────────────────────────────────
 LOGIN_URL           = "/accounts/login/"
 LOGIN_REDIRECT_URL  = "/"
@@ -150,6 +200,14 @@ if extra_csrf:
 
 # PythonAnywhere y Railway usan proxy HTTPS
 SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+
+# Actívalo con HTTPS_ONLY=True cuando el sitio funcione siempre por https
+# (en PythonAnywhere: pestaña Web → "Force HTTPS"). Cookies solo por https y
+# redirección automática de http a https.
+if os.environ.get("HTTPS_ONLY", "False") == "True":
+    SESSION_COOKIE_SECURE = True
+    CSRF_COOKIE_SECURE = True
+    SECURE_SSL_REDIRECT = True
 
 # ── Logging ───────────────────────────────────────────────────────────────────
 LOGGING = {

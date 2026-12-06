@@ -1,12 +1,138 @@
-from django.shortcuts import render, get_object_or_404, redirect
-from django.contrib.auth.decorators import login_required
-from django.db.models import Sum, Count, Q
+from decimal import Decimal, InvalidOperation
+from urllib.parse import urlencode
+
+from django.conf import settings
 from django.contrib import messages
-from django.utils import timezone
-from .models import Company, Ticket, TicketStatus, TicketPriority
-from .forms import TicketPublicForm, TicketCommentForm, TicketSearchForm
+from django.contrib.auth.decorators import login_required
+from django.contrib.auth.hashers import make_password
+from django.contrib.auth.views import LoginView
+from django.core.cache import cache
+from django.db.models import Sum, Count, Q
 from django.http import HttpResponse
+from django.shortcuts import render, get_object_or_404, redirect
+from django.urls import reverse
+from django.utils import timezone
+from django.utils.dateparse import parse_date
+from django.utils.html import format_html
+from django.utils.http import url_has_allowed_host_and_scheme
+from django.utils.text import slugify
+
+from .models import Company, CompanyUser, Ticket, TicketStatus, TicketPriority
+from .forms import TicketPublicForm, TicketCommentForm, TicketSearchForm
 from .exports import generate_ticket_pdf, generate_ticket_image
+
+
+# ─────────────────────────────────────────────────────────────
+#  BLOQUEO POR INTENTOS FALLIDOS (panel TI y portal)
+# ─────────────────────────────────────────────────────────────
+
+LOCKOUT_MESSAGE = "Demasiados intentos fallidos. Espera 15 minutos antes de volver a intentar."
+
+
+def _lockout_key(scope, identifier):
+    return f"login-fail:{scope}:{identifier.strip().lower()}"
+
+
+def _is_locked(key):
+    return cache.get(key, 0) >= settings.LOGIN_MAX_ATTEMPTS
+
+
+def _register_failure(key):
+    attempts = cache.get(key, 0) + 1
+    cache.set(key, attempts, settings.LOGIN_LOCKOUT_SECONDS)
+    return attempts
+
+
+def _clear_failures(key):
+    cache.delete(key)
+
+
+def _safe_next(request, url):
+    """Devuelve url solo si apunta a este mismo sitio (evita open redirect)."""
+    if url and url_has_allowed_host_and_scheme(
+        url, allowed_hosts={request.get_host()}, require_https=request.is_secure()
+    ):
+        return url
+    return ""
+
+
+class RateLimitedLoginView(LoginView):
+    """Login del panel TI con bloqueo tras varios intentos fallidos por usuario."""
+
+    def _key(self):
+        return _lockout_key("staff", self.request.POST.get("username", ""))
+
+    def post(self, request, *args, **kwargs):
+        if _is_locked(self._key()):
+            return self.render_to_response(
+                self.get_context_data(form=self.get_form(), lockout_error=LOCKOUT_MESSAGE)
+            )
+        return super().post(request, *args, **kwargs)
+
+    def form_valid(self, form):
+        _clear_failures(self._key())
+        return super().form_valid(form)
+
+    def form_invalid(self, form):
+        _register_failure(self._key())
+        return super().form_invalid(form)
+
+
+# ─────────────────────────────────────────────────────────────
+#  FILTROS DE TICKETS (lista, Excel y PDF de cobro)
+# ─────────────────────────────────────────────────────────────
+
+def _filter_tickets(request):
+    """
+    Aplica los filtros de la lista de tickets.
+
+    La usan la lista, el Excel y el PDF de cobro, así lo que se exporta o se
+    cobra es exactamente lo que se ve en pantalla. Valores inválidos en la URL
+    se ignoran en vez de provocar un error 500.
+    """
+    tickets = Ticket.objects.select_related("company", "status", "priority").order_by("-created_at")
+    filters = {
+        "company":   request.GET.get("company", "").strip(),
+        "status":    request.GET.get("status", "").strip(),
+        "priority":  request.GET.get("priority", "").strip(),
+        "category":  request.GET.get("category", "").strip(),
+        "billed":    request.GET.get("billed", "").strip(),
+        "date_from": request.GET.get("date_from", "").strip(),
+        "date_to":   request.GET.get("date_to", "").strip(),
+        "q":         request.GET.get("q", "").strip(),
+    }
+
+    if filters["company"].isdigit():
+        tickets = tickets.filter(company_id=filters["company"])
+    if filters["status"].isdigit():
+        tickets = tickets.filter(status_id=filters["status"])
+    if filters["priority"].isdigit():
+        tickets = tickets.filter(priority_id=filters["priority"])
+    if filters["category"]:
+        tickets = tickets.filter(category=filters["category"])
+    if filters["billed"] == "1":
+        tickets = tickets.filter(is_billed=True)
+    elif filters["billed"] == "0":
+        tickets = tickets.filter(is_billed=False)
+
+    date_from = parse_date(filters["date_from"]) if filters["date_from"] else None
+    date_to = parse_date(filters["date_to"]) if filters["date_to"] else None
+    if date_from:
+        tickets = tickets.filter(created_at__date__gte=date_from)
+    else:
+        filters["date_from"] = ""
+    if date_to:
+        tickets = tickets.filter(created_at__date__lte=date_to)
+    else:
+        filters["date_to"] = ""
+
+    if filters["q"]:
+        q = filters["q"]
+        tickets = tickets.filter(
+            Q(token__icontains=q) | Q(subject__icontains=q) |
+            Q(requester_name__icontains=q) | Q(requester_email__icontains=q)
+        )
+    return tickets, filters
 
 
 # ─────────────────────────────────────────────────────────────
@@ -51,49 +177,14 @@ def dashboard(request):
 
 @login_required
 def ticket_list(request):
-    tickets = Ticket.objects.select_related("company", "status", "priority").order_by("-created_at")
-    company_id  = request.GET.get("company")
-    status_id   = request.GET.get("status")
-    priority_id = request.GET.get("priority")
-    category    = request.GET.get("category")
-    billed      = request.GET.get("billed")
-    date_from   = request.GET.get("date_from", "")
-    date_to     = request.GET.get("date_to", "")
-    q           = request.GET.get("q", "").strip()
-
-    if company_id:
-        tickets = tickets.filter(company_id=company_id)
-    if status_id:
-        tickets = tickets.filter(status_id=status_id)
-    if priority_id:
-        tickets = tickets.filter(priority_id=priority_id)
-    if category:
-        tickets = tickets.filter(category=category)
-    if billed == "1":
-        tickets = tickets.filter(is_billed=True)
-    elif billed == "0":
-        tickets = tickets.filter(is_billed=False)
-    if date_from:
-        tickets = tickets.filter(created_at__date__gte=date_from)
-    if date_to:
-        tickets = tickets.filter(created_at__date__lte=date_to)
-    if q:
-        tickets = tickets.filter(
-            Q(token__icontains=q) | Q(subject__icontains=q) |
-            Q(requester_name__icontains=q) | Q(requester_email__icontains=q)
-        )
-
+    tickets, filters = _filter_tickets(request)
     context = {
         "tickets": tickets,
         "companies": Company.objects.filter(is_active=True),
         "statuses": TicketStatus.objects.all(),
         "priorities": TicketPriority.objects.all(),
         "category_choices": Ticket.CATEGORY_CHOICES,
-        "filters": {
-            "company": company_id, "status": status_id, "priority": priority_id,
-            "category": category, "billed": billed,
-            "date_from": date_from, "date_to": date_to, "q": q,
-        }
+        "filters": filters,
     }
     return render(request, "tickets/ticket_list.html", context)
 
@@ -124,10 +215,15 @@ def ticket_detail(request, token):
         elif action == "update_value":
             value = request.POST.get("assigned_value", "").strip()
             try:
-                ticket.assigned_value = float(value) if value else None
+                parsed = Decimal(value) if value else None
+                if parsed is not None and (
+                    not parsed.is_finite() or parsed < 0 or parsed >= Decimal("100000000")
+                ):
+                    raise InvalidOperation
+                ticket.assigned_value = parsed
                 ticket.save(update_fields=["assigned_value"])
                 messages.success(request, "Valor actualizado.")
-            except ValueError:
+            except InvalidOperation:
                 messages.error(request, "Valor inválido.")
             return redirect("ticket_detail", token=token)
 
@@ -137,13 +233,17 @@ def ticket_detail(request, token):
                 status = TicketStatus.objects.get(pk=status_id)
                 old_status = ticket.status
                 ticket.status = status
-                if status.is_closed_state and not ticket.closed_at:
-                    ticket.closed_at = timezone.now()
+                if status.is_closed_state:
+                    if not ticket.closed_at:
+                        ticket.closed_at = timezone.now()
+                else:
+                    # Reabierto: deja de contar como cerrado (antes quedaba la fecha vieja)
+                    ticket.closed_at = None
                 ticket.save(update_fields=["status", "closed_at"])
                 if old_status != status:
                     ticket.send_status_update_email(status.name)
                 messages.success(request, f"Estado cambiado a {status.name}.")
-            except TicketStatus.DoesNotExist:
+            except (TicketStatus.DoesNotExist, ValueError):
                 messages.error(request, "Estado no encontrado.")
             return redirect("ticket_detail", token=token)
 
@@ -185,8 +285,38 @@ CATEGORY_META = {
 }
 
 
+def _portal_session_key(company_slug):
+    return f"portal_user_{company_slug}"
+
+
+def _get_portal_user(request, company):
+    """Usuario del portal con sesión en esta empresa, o None."""
+    data = request.session.get(_portal_session_key(company.slug))
+    if not data:
+        return None
+    try:
+        return CompanyUser.objects.get(pk=data.get("user_id"), company=company, is_active=True)
+    except (CompanyUser.DoesNotExist, ValueError, TypeError):
+        request.session.pop(_portal_session_key(company.slug), None)
+        return None
+
+
+def _visible_tickets_for(portal_user):
+    """Jefatura ve todos los tickets de su empresa; el resto, solo los propios."""
+    qs = portal_user.company.tickets.select_related("status", "priority", "company_user")
+    if portal_user.is_manager:
+        return qs
+    return qs.filter(Q(company_user=portal_user) | Q(requester_email__iexact=portal_user.email))
+
+
+def _portal_login_url(company, next_path):
+    url = reverse("portal_login", kwargs={"company_slug": company.slug})
+    return f"{url}?{urlencode({'next': next_path})}"
+
+
 def portal_home(request, company_slug):
     company = get_object_or_404(Company, slug=company_slug, is_active=True)
+    portal_user = _get_portal_user(request, company)
     has_registered_users = company.users.filter(is_active=True).exists()
     search_form = TicketSearchForm()
     create_form = TicketPublicForm(company=company)
@@ -205,7 +335,11 @@ def portal_home(request, company_slug):
                     messages.error(request, "No se encontró un ticket con ese código.")
 
         elif action == "create":
-            create_form = TicketPublicForm(company=company, data=request.POST, files=request.FILES)
+            data = request.POST.copy()
+            if portal_user:
+                # Con sesión, el ticket queda a nombre de quien entró (no se elige de una lista).
+                data["company_user"] = str(portal_user.pk)
+            create_form = TicketPublicForm(company=company, data=data, files=request.FILES)
             if create_form.is_valid():
                 default_status = TicketStatus.objects.filter(is_closed_state=False).order_by("order").first()
                 ticket = create_form.save(commit=False)
@@ -218,25 +352,30 @@ def portal_home(request, company_slug):
                     TicketAttachment.objects.create(ticket=ticket, file=f, original_name=f.name)
 
                 ticket.send_confirmation_email()
-                messages.success(
-                    request,
-                    f"¡Ticket creado! Tu código es <strong>{ticket.token}</strong>. "
-                    f"Recibirás un email de confirmación."
-                )
+                messages.success(request, format_html(
+                    "¡Ticket creado! Tu código es <strong>{}</strong>. Recibirás un email de confirmación.",
+                    ticket.token,
+                ))
                 return redirect("portal_ticket", company_slug=company_slug, token=ticket.token)
 
-    # Historial de tickets de la empresa
-    history_qs = company.tickets.select_related("status", "priority").order_by("-created_at")
+    # Historial: solo con sesión. Antes cualquiera que supiera la URL veía
+    # todos los tickets de la empresa.
     filter_category = request.GET.get("cat", "")
     filter_status   = request.GET.get("st", "")
-    if filter_category:
-        history_qs = history_qs.filter(category=filter_category)
-    if filter_status:
-        history_qs = history_qs.filter(status__slug=filter_status)
-    company_statuses = TicketStatus.objects.filter(tickets__company=company).distinct()
+    if portal_user:
+        history_qs = _visible_tickets_for(portal_user).order_by("-created_at")
+        company_statuses = TicketStatus.objects.filter(tickets__in=history_qs).distinct()
+        if filter_category:
+            history_qs = history_qs.filter(category=filter_category)
+        if filter_status:
+            history_qs = history_qs.filter(status__slug=filter_status)
+    else:
+        history_qs = Ticket.objects.none()
+        company_statuses = TicketStatus.objects.none()
 
     context = {
         "company": company,
+        "portal_user": portal_user,
         "has_registered_users": has_registered_users,
         "search_form": search_form,
         "create_form": create_form,
@@ -258,13 +397,17 @@ def portal_ticket(request, company_slug, token):
     if request.method == "POST":
         comment_form = TicketCommentForm(request.POST)
         if comment_form.is_valid():
+            portal_user = _get_portal_user(request, company)
             comment = comment_form.save(commit=False)
             comment.ticket = ticket
-            comment.author_name = ticket.requester_name
-            comment.author_email = ticket.requester_email
+            # Con sesión firma quien entró (ej: la jefatura respondiendo por alguien);
+            # sin sesión, el enlace del ticket representa al solicitante.
+            comment.author_name = portal_user.name if portal_user else ticket.requester_name
+            comment.author_email = portal_user.email if portal_user else ticket.requester_email
             comment.is_staff = False
             comment.is_internal = False
             comment.save()
+            ticket.send_client_reply_notification(comment)
             messages.success(request, "Tu mensaje fue enviado.")
             return redirect("portal_ticket", company_slug=company_slug, token=token)
 
@@ -332,39 +475,11 @@ def ticket_export_excel(request):
     )
     from openpyxl.utils import get_column_letter
 
-    # ── Aplicar los mismos filtros que ticket_list ──
-    tickets = Ticket.objects.select_related("company", "status", "priority").order_by("-created_at")
-
-    company_id  = request.GET.get("company")
-    status_id   = request.GET.get("status")
-    priority_id = request.GET.get("priority")
-    category    = request.GET.get("category")
-    billed      = request.GET.get("billed")
-    date_from   = request.GET.get("date_from", "")
-    date_to     = request.GET.get("date_to", "")
-    q           = request.GET.get("q", "").strip()
-
-    if company_id:
-        tickets = tickets.filter(company_id=company_id)
-    if status_id:
-        tickets = tickets.filter(status_id=status_id)
-    if priority_id:
-        tickets = tickets.filter(priority_id=priority_id)
-    if category:
-        tickets = tickets.filter(category=category)
-    if billed == "1":
-        tickets = tickets.filter(is_billed=True)
-    elif billed == "0":
-        tickets = tickets.filter(is_billed=False)
-    if date_from:
-        tickets = tickets.filter(created_at__date__gte=date_from)
-    if date_to:
-        tickets = tickets.filter(created_at__date__lte=date_to)
-    if q:
-        tickets = tickets.filter(
-            Q(token__icontains=q) | Q(subject__icontains=q) |
-            Q(requester_name__icontains=q) | Q(requester_email__icontains=q)
-        )
+    # ── Mismos filtros que la lista de tickets ──
+    tickets, filters = _filter_tickets(request)
+    company_id = filters["company"]
+    date_from = filters["date_from"]
+    date_to = filters["date_to"]
 
     # ── Construir Excel ──
     wb = Workbook()
@@ -539,49 +654,22 @@ def ticket_export_billing_pdf(request):
     from reportlab.lib.enums import TA_CENTER, TA_RIGHT
     import io
 
-    # ── Aplicar los mismos filtros que ticket_list ──
-    tickets = Ticket.objects.select_related("company", "status", "priority").order_by("-created_at")
-
-    company_id  = request.GET.get("company")
-    status_id   = request.GET.get("status")
-    priority_id = request.GET.get("priority")
-    category    = request.GET.get("category")
-    billed      = request.GET.get("billed")
-    date_from   = request.GET.get("date_from", "")
-    date_to     = request.GET.get("date_to", "")
-    q           = request.GET.get("q", "").strip()
-
-    if company_id:
-        tickets = tickets.filter(company_id=company_id)
-    if status_id:
-        tickets = tickets.filter(status_id=status_id)
-    if priority_id:
-        tickets = tickets.filter(priority_id=priority_id)
-    if category:
-        tickets = tickets.filter(category=category)
-    if billed == "1":
-        tickets = tickets.filter(is_billed=True)
-    elif billed == "0":
-        tickets = tickets.filter(is_billed=False)
-    if date_from:
-        tickets = tickets.filter(created_at__date__gte=date_from)
-    if date_to:
-        tickets = tickets.filter(created_at__date__lte=date_to)
-    if q:
-        tickets = tickets.filter(
-            Q(token__icontains=q) | Q(subject__icontains=q) |
-            Q(requester_name__icontains=q) | Q(requester_email__icontains=q)
-        )
+    # ── Mismos filtros que la lista de tickets ──
+    tickets, filters = _filter_tickets(request)
+    company_id = filters["company"]
+    date_from = filters["date_from"]
+    date_to = filters["date_to"]
 
     # Nombre de empresa para el encabezado del PDF
-    companies = tickets.values_list("company__name", flat=True).distinct()
-    if companies.count() == 1:
-        company_name = companies.first()
-        filename_slug = company_name.lower().replace(" ", "_")
-    elif company_id:
+    # order_by() vacío: si no, el orden por fecha entra al DISTINCT y cuenta un nombre por ticket
+    companies = list(tickets.order_by().values_list("company__name", flat=True).distinct())
+    if len(companies) == 1:
+        company_name = companies[0]
+        filename_slug = slugify(company_name).replace("-", "_") or "cobro"
+    elif company_id.isdigit():
         try:
             company_name = Company.objects.get(pk=company_id).name
-            filename_slug = company_name.lower().replace(" ", "_")
+            filename_slug = slugify(company_name).replace("-", "_") or "cobro"
         except Company.DoesNotExist:
             company_name = "Varias empresas"
             filename_slug = "cobro"
@@ -824,42 +912,49 @@ def inventory_delete(request, pk):
 #  PORTAL LOGIN / INVENTARIO
 # ─────────────────────────────────────────────────────────────
 
-def _portal_session_key(company_slug):
-    return f"portal_user_{company_slug}"
-
-
 def portal_login(request, company_slug):
+    """
+    Login del portal para cualquier usuario activo de la empresa con contraseña.
+    Usuario: ve sus tickets. Jefatura: ve todos los de la empresa y el inventario.
+    """
     company = get_object_or_404(Company, slug=company_slug, is_active=True)
-    error = None
+    next_url = _safe_next(request, request.POST.get("next") or request.GET.get("next", ""))
+    default_url = reverse("portal_home", kwargs={"company_slug": company.slug}) + "?tab=history"
 
+    if _get_portal_user(request, company):
+        return redirect(next_url or default_url)
+
+    error = None
     if request.method == "POST":
         email    = request.POST.get("email", "").strip().lower()
         password = request.POST.get("password", "")
-        from .models import CompanyUser
-        try:
-            user = CompanyUser.objects.get(
+        lock_key = _lockout_key("portal", f"{company.pk}:{email}")
+
+        if _is_locked(lock_key):
+            error = LOCKOUT_MESSAGE
+        else:
+            user = CompanyUser.objects.filter(
                 company=company, email__iexact=email, is_active=True
-            )
-            if not user.is_manager:
-                error = "Tu usuario no tiene permisos para acceder al inventario."
-            elif not user.password:
-                error = "Este usuario no tiene contraseña configurada. Contacta al administrador."
-            elif not user.check_portal_password(password):
-                error = "Contraseña incorrecta."
-            else:
-                request.session[_portal_session_key(company_slug)] = {
+            ).first()
+            if user and user.password and user.check_portal_password(password):
+                _clear_failures(lock_key)
+                request.session.cycle_key()  # nueva sesión al entrar (evita fijación de sesión)
+                request.session[_portal_session_key(company.slug)] = {
                     "user_id": user.pk,
                     "user_name": user.name,
                     "user_email": user.email,
                 }
-                next_url = request.GET.get("next", "")
-                if next_url:
-                    return redirect(next_url)
-                return redirect("portal_inventory", company_slug=company_slug)
-        except CompanyUser.DoesNotExist:
-            error = "Email no encontrado o no autorizado para esta empresa."
+                return redirect(next_url or default_url)
 
-    context = {"company": company, "error": error}
+            if not user:
+                # Mismo costo que verificar una contraseña real, para no delatar
+                # por tiempo de respuesta qué emails existen.
+                make_password(password)
+            _register_failure(lock_key)
+            # Mismo mensaje exista o no el email: no revela quién tiene cuenta.
+            error = "Email o contraseña incorrectos."
+
+    context = {"company": company, "error": error, "next": next_url}
     return render(request, "tickets/portal_login.html", context)
 
 
@@ -871,19 +966,14 @@ def portal_logout(request, company_slug):
 def portal_inventory(request, company_slug):
     company = get_object_or_404(Company, slug=company_slug, is_active=True)
 
-    # Check session
-    session_data = request.session.get(_portal_session_key(company_slug))
-    if not session_data:
-        from django.urls import reverse
-        login_url = reverse("portal_login", kwargs={"company_slug": company_slug})
-        return redirect(f"{login_url}?next=/portal/{company_slug}/inventario/")
+    portal_user = _get_portal_user(request, company)
+    if not portal_user:
+        return redirect(_portal_login_url(company, reverse("portal_inventory", kwargs={"company_slug": company.slug})))
+    if not portal_user.is_manager:
+        messages.error(request, "El inventario está disponible solo para jefatura.")
+        return redirect("portal_home", company_slug=company.slug)
 
-    from .models import Equipment, CompanyUser
-    try:
-        portal_user = CompanyUser.objects.get(pk=session_data["user_id"], is_active=True)
-    except CompanyUser.DoesNotExist:
-        request.session.pop(_portal_session_key(company_slug), None)
-        return redirect("portal_login", company_slug=company_slug)
+    from .models import Equipment
 
     # All company equipment
     equipments = Equipment.objects.filter(company=company).select_related("assigned_to").order_by("device_type", "brand")

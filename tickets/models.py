@@ -1,8 +1,51 @@
+import logging
 import uuid
 from django.db import models
 from django.utils import timezone
 from django.core.mail import send_mail
 from django.conf import settings
+
+logger = logging.getLogger(__name__)
+
+# Segundos máximos esperando a Resend. El envío ocurre dentro de la petición
+# (PythonAnywhere no ejecuta threads en web apps), así que no puede colgarse.
+EMAIL_TIMEOUT_SECONDS = 10
+
+
+def send_notification_email(subject, message, recipients):
+    """
+    Envía un email de texto plano de forma síncrona.
+
+    Usa Resend si hay RESEND_API_KEY; si no, el backend de email de Django.
+    Devuelve True si se envió. Cualquier error queda en el log y devuelve False:
+    un email fallido nunca debe impedir crear o actualizar un ticket.
+    """
+    recipients = [r for r in recipients if r]
+    if not recipients:
+        return False
+
+    api_key = getattr(settings, "RESEND_API_KEY", "")
+    try:
+        if api_key:
+            import resend
+            resend.api_key = api_key
+            if hasattr(resend, "RequestsClient"):
+                resend.default_http_client = resend.RequestsClient(timeout=EMAIL_TIMEOUT_SECONDS)
+            resend.Emails.send({
+                "from": settings.DEFAULT_FROM_EMAIL,
+                "to": recipients,
+                "subject": subject,
+                "text": message,
+            })
+            logger.info("[EMAIL] Enviado via Resend a %s — %s", recipients, subject)
+        else:
+            send_mail(subject, message, settings.DEFAULT_FROM_EMAIL, recipients, fail_silently=False)
+            logger.info("[EMAIL] Enviado via backend Django a %s — %s", recipients, subject)
+        return True
+    except Exception as e:
+        logger.error("[EMAIL] Error enviando a %s — %s: %s: %s",
+                     recipients, subject, type(e).__name__, e)
+        return False
 
 
 class Company(models.Model):
@@ -178,38 +221,9 @@ class Ticket(models.Model):
         self.closed_at = timezone.now()
         self.save()
 
-    def _send_mail_async(self, subject, message, recipients):
-        """Envía el email via Resend API en un thread separado."""
-        import threading
-        import logging
-        logger = logging.getLogger(__name__)
-
-        def _send():
-            api_key = getattr(settings, "RESEND_API_KEY", "")
-            if api_key:
-                try:
-                    import resend
-                    resend.api_key = api_key
-                    logger.info(f"[EMAIL] Enviando via Resend a {recipients} — {subject}")
-                    resend.Emails.send({
-                        "from": settings.DEFAULT_FROM_EMAIL,
-                        "to": recipients,
-                        "subject": subject,
-                        "text": message,
-                    })
-                    logger.info(f"[EMAIL] Enviado OK via Resend a {recipients}")
-                except BaseException as e:
-                    logger.error(f"[EMAIL] Error Resend a {recipients}: {type(e).__name__}: {e}")
-            else:
-                try:
-                    logger.info(f"[EMAIL] Enviando via SMTP a {recipients} — {subject}")
-                    send_mail(subject, message, settings.DEFAULT_FROM_EMAIL, recipients, fail_silently=False)
-                    logger.info(f"[EMAIL] Enviado OK via SMTP a {recipients}")
-                except BaseException as e:
-                    logger.error(f"[EMAIL] Error SMTP a {recipients}: {type(e).__name__}: {e}")
-
-        t = threading.Thread(target=_send, daemon=True)
-        t.start()
+    def _send_mail(self, subject, message, recipients):
+        """Envía un email y nunca rompe la petición si falla (solo lo registra)."""
+        return send_notification_email(subject, message, recipients)
 
     def send_confirmation_email(self):
         # Email al cliente
@@ -225,7 +239,7 @@ class Ticket(models.Model):
             f"{settings.SITE_URL}/portal/{self.company.slug}/ticket/{self.token}/\n\n"
             f"Gracias,\nEquipo de Soporte"
         )
-        self._send_mail_async(subject_cliente, message_cliente, [self.requester_email])
+        self._send_mail(subject_cliente, message_cliente, [self.requester_email])
 
         # Notificación al administrador
         admin_email = getattr(settings, "ADMIN_NOTIFICATION_EMAIL", settings.DEFAULT_FROM_EMAIL)
@@ -241,7 +255,19 @@ class Ticket(models.Model):
             f"Ver ticket en el panel:\n"
             f"{settings.SITE_URL}/tickets/{self.token}/\n"
         )
-        self._send_mail_async(subject_admin, message_admin, [admin_email])
+        self._send_mail(subject_admin, message_admin, [admin_email])
+
+    def send_client_reply_notification(self, comment):
+        """Avisa al administrador que el cliente respondió desde el portal."""
+        admin_email = getattr(settings, "ADMIN_NOTIFICATION_EMAIL", settings.DEFAULT_FROM_EMAIL)
+        subject_line = f"[Respuesta del cliente] #{self.token} — {self.subject}"
+        message = (
+            f"{comment.author_name} respondió en el ticket #{self.token} ({self.company.name}).\n\n"
+            f"{comment.message}\n\n"
+            f"Ver ticket en el panel:\n"
+            f"{settings.SITE_URL}/tickets/{self.token}/\n"
+        )
+        return self._send_mail(subject_line, message, [admin_email])
 
     def send_status_update_email(self, new_status_name):
         subject_line = f"Actualización ticket #{self.token} — {new_status_name}"
@@ -254,7 +280,7 @@ class Ticket(models.Model):
             f"{settings.SITE_URL}/portal/{self.company.slug}/ticket/{self.token}/\n\n"
             f"Gracias,\nEquipo de Soporte"
         )
-        self._send_mail_async(subject_line, message, [self.requester_email])
+        self._send_mail(subject_line, message, [self.requester_email])
 
     class Meta:
         verbose_name = "Ticket"
