@@ -230,7 +230,7 @@ class CompanyUserAdmin(admin.ModelAdmin):
     list_display  = ("name", "company", "email", "position", "is_manager", "has_password", "tickets_count", "is_active")
     list_filter   = ("company", "is_active", "is_manager")
     search_fields = ("name", "email", "company__name")
-    readonly_fields = ("created_at",)
+    readonly_fields = ("created_at", "last_login", "invited_at")
     fieldsets = (
         ("Información", {"fields": ("company", "name", "email", "position")}),
         ("Acceso al Portal", {
@@ -240,7 +240,7 @@ class CompanyUserAdmin(admin.ModelAdmin):
                 "Si además es jefatura, ve todos los tickets de la empresa y el inventario."
             ),
         }),
-        ("Fechas", {"fields": ("created_at",), "classes": ("collapse",)}),
+        ("Fechas", {"fields": ("created_at", "last_login", "invited_at"), "classes": ("collapse",)}),
     )
 
     @admin.display(description="🔑 Clave", boolean=True)

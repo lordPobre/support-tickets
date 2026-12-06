@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% load ui %}
+
+{% block layout %}
+<div class="min-h-screen bg-slate-50">
+  <header class="border-b border-slate-200 bg-white">
+    <div class="mx-auto flex max-w-[1180px] flex-wrap items-center gap-x-4 gap-y-3 px-4 py-3.5 sm:px-6">
+      <a href="{% url 'portal_home' company.slug %}" class="mr-auto flex min-w-0 items-center gap-3">
+        {% if company.logo %}
+        <img src="{{ company.logo.url }}" alt="" class="h-10 w-10 flex-shrink-0 rounded-[10px] border border-slate-200 bg-white object-contain" />
+        {% else %}
+        <span class="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-[10px] bg-slate-900 text-sm font-bold text-white">{{ company.name|slice:":2"|upper }}</span>
+        {% endif %}
+        <span class="flex min-w-0 flex-col">
+          <span class="truncate text-base font-bold text-slate-900">Soporte TI — {{ company.name }}</span>
+          <span class="text-xs text-slate-600">Atendido por Perseus Technology</span>
+        </span>
+      </a>
+
+      {% if portal_user %}
+      <nav aria-label="Portal" class="order-last flex w-full flex-wrap gap-1 sm:order-none sm:w-auto">
+        <a href="{% url 'portal_home' company.slug %}" class="flex min-h-[36px] items-center rounded-lg px-3 text-[13px] {% if portal_section == 'home' %}bg-brand-50 font-semibold text-brand-800{% else %}text-slate-700 hover:bg-slate-100{% endif %}" {% if portal_section == 'home' %}aria-current="page"{% endif %}>Mis tickets</a>
+        {% if portal_user.is_manager %}
+        <a href="{% url 'portal_company' company.slug %}" class="flex min-h-[36px] items-center rounded-lg px-3 text-[13px] {% if portal_section == 'company' %}bg-brand-50 font-semibold text-brand-800{% else %}text-slate-700 hover:bg-slate-100{% endif %}" {% if portal_section == 'company' %}aria-current="page"{% endif %}>Toda la empresa</a>
+        <a href="{% url 'portal_inventory' company.slug %}" class="flex min-h-[36px] items-center rounded-lg px-3 text-[13px] {% if portal_section == 'inventory' %}bg-brand-50 font-semibold text-brand-800{% else %}text-slate-700 hover:bg-slate-100{% endif %}" {% if portal_section == 'inventory' %}aria-current="page"{% endif %}>Inventario</a>
+        {% endif %}
+      </nav>
+      <div class="flex items-center gap-2.5 sm:border-l sm:border-slate-200 sm:pl-4">
+        <span class="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full text-xs font-semibold {% if portal_user.is_manager %}bg-violet-50 text-violet-700{% else %}bg-slate-200 text-slate-700{% endif %}">{{ portal_user.name|initials }}</span>
+        <span class="flex flex-col leading-tight">
+          <span class="text-[13px] font-semibold">{{ portal_user.name }}{% if portal_user.is_manager %} · Jefatura{% endif %}</span>
+          <a href="{% url 'portal_logout' company.slug %}" class="text-xs text-brand-700 hover:text-brand-900">Cerrar sesión</a>
+        </span>
+      </div>
+      {% elif not hide_login_button %}
+      <a href="{% url 'portal_login' company.slug %}?next={{ request.path|urlencode }}" class="btn-secondary">{% icon "user" "w-4 h-4" %} Entrar</a>
+      {% endif %}
+    </div>
+  </header>
+
+  <div class="mx-auto flex max-w-[1180px] flex-col gap-4 px-4 pb-12 pt-6 sm:px-6">
+    {% if messages %}
+    <div class="flex flex-col gap-2">
+      {% for message in messages %}
+      <div role="status" class="flex items-start gap-2 rounded-xl border px-4 py-3 text-sm font-medium
+        {% if message.tags == 'error' %}border-red-200 bg-red-50 text-red-800{% else %}border-emerald-200 bg-emerald-50 text-emerald-800{% endif %}">
+        <span class="flex-1">{{ message }}</span>
+        <button type="button" class="opacity-70 hover:opacity-100" onclick="this.parentElement.remove()" aria-label="Cerrar aviso">{% icon "x" "w-4 h-4" %}</button>
+      </div>
+      {% endfor %}
+    </div>
+    {% endif %}
+    {% block portal_content %}{% endblock %}
+  </div>
+</div>
+{% endblock %}

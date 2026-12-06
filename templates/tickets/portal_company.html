@@ -1,0 +1,66 @@
+{% extends "tickets/portal_base.html" %}
+{% load ui %}
+{% block title %}Tickets de la empresa — Soporte TI {{ company.name }}{% endblock %}
+
+{% block portal_content %}
+<div class="flex flex-col gap-1">
+  <h1 class="text-2xl font-bold">Tickets de {{ company.name }}</h1>
+  <p class="text-sm text-slate-600">Como jefatura ves los tickets de todo el equipo.</p>
+</div>
+
+<div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
+  <div class="card flex flex-col gap-1 p-4"><span class="text-[13px] text-slate-600">Abiertos</span><span class="text-[26px] font-bold tabular-nums">{{ open_count }}</span></div>
+  <div class="card flex flex-col gap-1 p-4"><span class="text-[13px] text-slate-600">Resueltos en {{ month_name }}</span><span class="text-[26px] font-bold tabular-nums">{{ resolved_month }}</span></div>
+  <div class="card flex flex-col gap-1 p-4"><span class="text-[13px] text-slate-600">Primera respuesta promedio · 90 días</span><span class="text-[26px] font-bold tabular-nums">{{ avg_first|default:"—" }}</span></div>
+</div>
+
+<div class="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_300px]">
+  <section aria-label="Tickets" class="flex min-w-0 flex-col gap-3">
+    <nav aria-label="Filtrar" class="flex w-fit gap-1 rounded-lg bg-slate-100 p-1">
+      {% for key, label in tabs %}
+      <a href="?ver={{ key }}" class="rounded-md px-3 py-1.5 text-[13px] {% if tab == key %}bg-white font-semibold text-slate-900 shadow-sm{% else %}text-slate-600 hover:text-slate-900{% endif %}" {% if tab == key %}aria-current="page"{% endif %}>{{ label }}</a>
+      {% endfor %}
+    </nav>
+    <div class="card relative overflow-x-auto">
+      <table class="table min-w-[560px]">
+        <thead><tr><th>Ticket</th><th>Solicitante</th><th>Estado</th><th>Actualizado</th></tr></thead>
+        <tbody>
+          {% for t in rows %}
+          <tr>
+            <td>
+              <a href="{% url 'portal_ticket' company.slug t.token %}" class="flex flex-col gap-0.5">
+                <span class="text-sm font-semibold text-slate-900 hover:text-brand-700">{{ t.subject }}</span>
+                <span class="font-mono text-[11px] text-slate-600">{{ t.token }}</span>
+              </a>
+            </td>
+            <td class="text-slate-700">{{ t.requester_name }}</td>
+            <td><span class="chip {{ t.progress.chip }}"><span class="chip-dot {{ t.progress.dot }}"></span>{% if t.progress.waiting %}Esperando respuesta{% else %}{{ t.progress.label }}{% endif %}</span></td>
+            <td class="whitespace-nowrap text-slate-600">{{ t.updated_at|date:"d/m/Y" }}</td>
+          </tr>
+          {% empty %}
+          <tr><td colspan="4" class="py-12 text-center text-sm text-slate-600">{% if tab == "abiertos" %}No hay tickets abiertos. ¡Todo en orden!{% else %}No hay tickets en esta vista.{% endif %}</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <aside aria-labelledby="cobros-title" class="card flex flex-col gap-3 p-4">
+    <div class="flex flex-col gap-1">
+      <h2 id="cobros-title" class="text-[15px] font-bold">Cobros de soporte</h2>
+      <span class="text-xs text-slate-600">Cada PDF detalla los tickets incluidos.</span>
+    </div>
+    {% for c in cobros %}
+    <div class="flex items-center gap-2.5 rounded-[10px] border border-slate-200 p-3">
+      <div class="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span class="text-[13px] font-semibold">{{ c.period_label }}</span>
+        <span class="text-xs {% if c.status == 'paid' %}text-emerald-700{% else %}text-amber-800{% endif %}">{{ c.total|clp }} · {% if c.status == 'paid' %}pagado{% else %}pendiente de pago{% endif %}</span>
+      </div>
+      <a href="{% url 'portal_cobro_pdf' company.slug c.pk %}" class="btn-secondary btn-sm" aria-label="Descargar PDF de {{ c.number }}">PDF</a>
+    </div>
+    {% empty %}
+    <p class="rounded-[10px] bg-slate-50 px-3 py-4 text-center text-xs text-slate-600">Todavía no hay cobros emitidos.</p>
+    {% endfor %}
+  </aside>
+</div>
+{% endblock %}

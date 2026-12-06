@@ -1,0 +1,9 @@
+<a href="{% url 'portal_home' company.slug %}" class="flex flex-col items-center gap-2.5 text-center">
+  {% if company.logo %}
+  <img src="{{ company.logo.url }}" alt="" class="h-14 w-14 rounded-[14px] border border-slate-200 bg-white object-contain" />
+  {% else %}
+  <span class="flex h-14 w-14 items-center justify-center rounded-[14px] bg-slate-900 text-lg font-bold text-white">{{ company.name|slice:":2"|upper }}</span>
+  {% endif %}
+  <span class="text-[22px] font-bold text-slate-900">Soporte TI — {{ company.name }}</span>
+  <span class="text-[13px] text-slate-600">Atendido por Perseus Technology</span>
+</a>

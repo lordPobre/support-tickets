@@ -1,439 +1,200 @@
-{% extends "base.html" %}
-{% block title %}Portal de Soporte — {{ company.name }}{% endblock %}
+{% extends "tickets/portal_base.html" %}
+{% load ui %}
+{% block title %}Soporte TI — {{ company.name }}{% endblock %}
 
-{% block layout %}
-<div class="min-h-screen bg-slate-50">
-
-  <!-- Header -->
-  <header class="bg-white border-b border-slate-100 shadow-sm sticky top-0 z-10">
-    <div class="max-w-4xl mx-auto px-6 py-4 flex items-center justify-between">
-      <div class="flex items-center gap-3">
-        {% if company.logo %}
-        <img src="{{ company.logo.url }}" alt="{{ company.name }}" class="h-9 w-auto object-contain" />
-        {% else %}
-        <div class="w-9 h-9 bg-indigo-600 rounded-xl flex items-center justify-center font-bold text-white text-lg">
-          {{ company.name|first|upper }}
-        </div>
-        {% endif %}
-        <div>
-          <p class="font-bold text-slate-900 leading-tight">{{ company.name }}</p>
-          <p class="text-slate-400 text-xs">Portal de Soporte Técnico</p>
-        </div>
-      </div>
-      <!-- Nav tabs -->
-      <div class="flex items-center gap-2">
-        <div class="flex gap-1 bg-slate-100 rounded-lg p-1">
-          <button onclick="showTab('form')" id="tab-form"
-            class="portal-tab px-4 py-1.5 rounded-md text-sm font-medium transition bg-white text-slate-800 shadow-sm">
-            Nuevo ticket
-          </button>
-          <button onclick="showTab('history')" id="tab-history"
-            class="portal-tab px-4 py-1.5 rounded-md text-sm font-medium transition text-slate-500 hover:text-slate-700">
-            {% if portal_user and portal_user.is_manager %}Tickets de la empresa{% else %}Mis tickets{% endif %}
-            {% if history_tickets %}
-            <span class="ml-1 bg-indigo-100 text-indigo-600 text-xs font-semibold px-1.5 py-0.5 rounded-full">{{ history_tickets|length }}</span>
-            {% endif %}
-          </button>
-        </div>
-        {% if portal_user %}
-          {% if portal_user.is_manager %}
-          <a href="{% url 'portal_inventory' company.slug %}"
-             class="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-medium rounded-lg transition">
-            Inventario
-          </a>
-          {% endif %}
-          <span class="hidden sm:inline text-sm text-slate-600">{{ portal_user.name }}</span>
-          <a href="{% url 'portal_logout' company.slug %}"
-             class="px-3 py-1.5 text-sm text-slate-500 hover:text-red-600 hover:bg-red-50 rounded-lg transition">
-            Salir
-          </a>
-        {% else %}
-          <a href="{% url 'portal_login' company.slug %}"
-             class="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-medium rounded-lg transition">
-            Iniciar sesión
-          </a>
-        {% endif %}
-      </div>
-    </div>
-  </header>
-
-  <!-- Flash messages -->
-  {% if messages %}
-  <div class="fixed top-20 right-4 z-50 space-y-2">
-    {% for message in messages %}
-    <div class="px-5 py-3 rounded-xl text-sm font-medium shadow-lg
-      {% if message.tags == 'error' %}bg-red-500 text-white
-      {% elif message.tags == 'success' %}bg-emerald-500 text-white
-      {% else %}bg-blue-500 text-white{% endif %}">
-      {{ message }}
-    </div>
-    {% endfor %}
-  </div>
+{% block portal_content %}
+<div class="flex flex-col gap-1">
+  {% if portal_user %}
+  <h1 class="text-2xl font-bold">Hola, {{ portal_user.name.split.0 }}</h1>
+  <p class="text-sm text-slate-600">{% if portal_user.is_manager %}Aquí ves tus tickets. Los de todo el equipo están en «Toda la empresa».{% else %}Aquí ves solo tus tickets. La jefatura ve los de toda la empresa.{% endif %}</p>
+  {% else %}
+  <h1 class="text-2xl font-bold">¿En qué te ayudamos?</h1>
+  <p class="text-sm text-slate-600">Crea un ticket y síguelo con el código que te llega por email.</p>
   {% endif %}
-
-  <main class="max-w-4xl mx-auto px-6 py-8">
-
-    <!-- ══ TAB: NUEVO TICKET ══ -->
-    <div id="panel-form" class="space-y-5">
-
-      <!-- Search existing -->
-      <div class="bg-white rounded-2xl border border-slate-100 shadow-sm p-6">
-        <h2 class="font-semibold text-slate-700 mb-4 flex items-center gap-2 text-sm uppercase tracking-wide">
-          <svg class="w-4 h-4 text-slate-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/>
-          </svg>
-          Consultar ticket existente
-        </h2>
-        <form method="post" class="flex gap-3">
-          {% csrf_token %}
-          <input type="hidden" name="action" value="search" />
-          <div class="flex-1">
-            {{ search_form.token }}
-            {% if search_form.token.errors %}
-            <p class="text-red-500 text-xs mt-1">{{ search_form.token.errors.0 }}</p>
-            {% endif %}
-          </div>
-          <button type="submit" class="px-5 py-3 bg-slate-800 text-white font-medium rounded-xl hover:bg-slate-900 transition text-sm whitespace-nowrap">
-            Buscar
-          </button>
-        </form>
-      </div>
-
-      <!-- Divider -->
-      <div class="flex items-center gap-4">
-        <div class="flex-1 h-px bg-slate-200"></div>
-        <span class="text-slate-400 text-sm font-medium">o crea un nuevo ticket</span>
-        <div class="flex-1 h-px bg-slate-200"></div>
-      </div>
-
-      <!-- Create ticket form -->
-      <div class="bg-white rounded-2xl border border-slate-100 shadow-sm overflow-hidden">
-        <div class="bg-gradient-to-r from-indigo-600 to-indigo-700 px-6 py-5">
-          <h2 class="text-white font-semibold text-lg">Nueva solicitud de soporte</h2>
-          <p class="text-indigo-200 text-sm mt-0.5">Completa el formulario y te contactaremos a la brevedad.</p>
-        </div>
-
-        <form method="post" enctype="multipart/form-data" class="px-6 py-6 space-y-6">
-          {% csrf_token %}
-          <input type="hidden" name="action" value="create" />
-
-          <!-- Who are you -->
-          <div>
-            <h3 class="text-xs font-semibold text-slate-400 uppercase tracking-wider mb-3">1. ¿Quién eres?</h3>
-            {% if portal_user %}
-            <p class="text-sm text-slate-700">
-              Creando el ticket como <strong>{{ portal_user.name }}</strong> ({{ portal_user.email }}).
-            </p>
-            {% else %}
-            <p class="text-xs text-slate-500 mb-3">
-              ¿Tienes cuenta? <a href="{% url 'portal_login' company.slug %}" class="text-indigo-700 font-medium hover:underline">Inicia sesión</a>
-              y el ticket quedará en tu historial.
-            </p>
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label class="block text-sm font-medium text-slate-600 mb-1.5">Tu nombre *</label>
-                {{ create_form.requester_name }}
-                {% if create_form.requester_name.errors %}
-                <p class="text-red-500 text-xs mt-1">{{ create_form.requester_name.errors.0 }}</p>
-                {% endif %}
-              </div>
-              <div>
-                <label class="block text-sm font-medium text-slate-600 mb-1.5">Tu email *</label>
-                {{ create_form.requester_email }}
-                {% if create_form.requester_email.errors %}
-                <p class="text-red-500 text-xs mt-1">{{ create_form.requester_email.errors.0 }}</p>
-                {% endif %}
-              </div>
-            </div>
-            {% endif %}
-          </div>
-
-          <!-- Category -->
-          <div>
-            <h3 class="text-xs font-semibold text-slate-400 uppercase tracking-wider mb-3">2. Tipo de soporte *</h3>
-            {{ create_form.category }}
-            {% if create_form.category.errors %}
-            <p class="text-red-500 text-xs mt-1" id="category-error">{{ create_form.category.errors.0 }}</p>
-            {% endif %}
-            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3" id="category-cards">
-              {% for slug, meta in category_meta.items %}
-              <label class="category-card cursor-pointer rounded-xl border-2 p-4 transition-all select-none border-slate-200 hover:border-slate-300 bg-white"
-                     data-slug="{{ slug }}" data-color="{{ meta.color }}" data-bg="{{ meta.bg }}" data-border="{{ meta.border }}">
-                <input type="radio" name="_category_visual" value="{{ slug }}" class="sr-only" />
-                <div class="text-2xl mb-2">{{ meta.icon }}</div>
-                <div class="font-semibold text-slate-800 text-sm">{{ meta.label }}</div>
-                <div class="text-xs text-slate-400 mt-1 leading-snug">{{ meta.desc }}</div>
-              </label>
-              {% endfor %}
-            </div>
-          </div>
-
-          <!-- Details -->
-          <div>
-            <h3 class="text-xs font-semibold text-slate-400 uppercase tracking-wider mb-3">3. Detalle del problema</h3>
-            <div class="space-y-3">
-              <div>
-                <label class="block text-sm font-medium text-slate-600 mb-1.5">Asunto *</label>
-                {{ create_form.subject }}
-                {% if create_form.subject.errors %}
-                <p class="text-red-500 text-xs mt-1">{{ create_form.subject.errors.0 }}</p>
-                {% endif %}
-              </div>
-              <div>
-                <label class="block text-sm font-medium text-slate-600 mb-1.5">Descripción *</label>
-                {{ create_form.description }}
-                {% if create_form.description.errors %}
-                <p class="text-red-500 text-xs mt-1">{{ create_form.description.errors.0 }}</p>
-                {% endif %}
-              </div>
-              {% if create_form.show_equipment %}
-              <div>
-                <label for="{{ create_form.equipment.id_for_label }}" class="block text-sm font-medium text-slate-600 mb-1.5">Equipo afectado <span class="font-normal text-slate-500">(opcional)</span></label>
-                {{ create_form.equipment }}
-                {% if create_form.equipment.errors %}
-                <p class="text-red-600 text-xs mt-1">{{ create_form.equipment.errors.0 }}</p>
-                {% endif %}
-              </div>
-              {% endif %}
-              <fieldset>
-                <legend class="block text-sm font-medium text-slate-600 mb-1.5">¿Puedes seguir trabajando? *</legend>
-                <div class="flex flex-wrap gap-2">
-                  {% for radio in create_form.impact_work %}
-                  <label class="impact-pill inline-flex items-center gap-2 px-3 py-2 rounded-full border border-slate-200 text-sm text-slate-700 cursor-pointer hover:border-indigo-300">
-                    {{ radio.tag }} {{ radio.choice_label }}
-                  </label>
-                  {% endfor %}
-                </div>
-                {% if create_form.impact_work.errors %}
-                <p class="text-red-600 text-xs mt-1">{{ create_form.impact_work.errors.0 }}</p>
-                {% endif %}
-              </fieldset>
-              <fieldset>
-                <legend class="block text-sm font-medium text-slate-600 mb-1.5">¿A quién afecta? *</legend>
-                <div class="flex flex-wrap gap-2">
-                  {% for radio in create_form.impact_scope %}
-                  <label class="impact-pill inline-flex items-center gap-2 px-3 py-2 rounded-full border border-slate-200 text-sm text-slate-700 cursor-pointer hover:border-indigo-300">
-                    {{ radio.tag }} {{ radio.choice_label }}
-                  </label>
-                  {% endfor %}
-                </div>
-                {% if create_form.impact_scope.errors %}
-                <p class="text-red-600 text-xs mt-1">{{ create_form.impact_scope.errors.0 }}</p>
-                {% endif %}
-              </fieldset>
-              <p id="priority-estimate" role="status" class="hidden text-sm px-3 py-2 rounded-lg bg-indigo-50 text-indigo-900"></p>
-              {{ priorities_by_slug|json_script:"priorities-data" }}
-            </div>
-          </div>
-
-          <!-- Attachments -->
-          <div>
-            <h3 class="text-xs font-semibold text-slate-400 uppercase tracking-wider mb-3">4. Adjuntos (opcional)</h3>
-            <label for="file-upload" class="flex flex-col items-center justify-center w-full h-24 border-2 border-dashed border-slate-200 rounded-xl cursor-pointer hover:border-indigo-400 hover:bg-indigo-50 transition">
-              <svg class="w-6 h-6 text-slate-300 mb-1" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"/>
-              </svg>
-              <span class="text-xs text-slate-400">Haz clic o arrastra archivos aquí</span>
-            </label>
-            {{ create_form.attachments }}
-            <div id="file-list" class="mt-2 space-y-1"></div>
-          </div>
-
-          <button type="submit" class="w-full py-3.5 bg-indigo-600 hover:bg-indigo-700 text-white font-semibold rounded-xl transition text-sm">
-            Enviar solicitud de soporte
-          </button>
-        </form>
-      </div>
-    </div>
-
-    <!-- ══ TAB: HISTORIAL ══ -->
-    <div id="panel-history" class="hidden space-y-5">
-
-      {% if not portal_user %}
-      <div class="bg-white rounded-2xl border border-slate-100 shadow-sm px-6 py-12 text-center">
-        <h2 class="font-semibold text-slate-800 text-lg">Inicia sesión para ver tus tickets</h2>
-        <p class="text-slate-500 text-sm mt-2 max-w-md mx-auto">
-          El historial es privado: cada persona ve sus tickets y la jefatura ve los de toda la empresa.
-          Para consultar un ticket puntual, usa su código en la pestaña "Nuevo ticket".
-        </p>
-        <a href="{% url 'portal_login' company.slug %}?next={% url 'portal_home' company.slug %}%3Ftab%3Dhistory"
-           class="inline-block mt-5 px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold rounded-xl transition">
-          Iniciar sesión
-        </a>
-      </div>
-      {% else %}
-
-      <!-- Filters -->
-      <div class="bg-white rounded-2xl border border-slate-100 shadow-sm p-5">
-        <form method="get" class="flex flex-wrap gap-3 items-end">
-          <div>
-            <label class="block text-xs font-medium text-slate-500 mb-1">Categoría</label>
-            <select name="cat" onchange="this.form.submit()"
-              class="px-3 py-2 text-sm rounded-lg border border-slate-200 focus:ring-2 focus:ring-indigo-500 focus:border-transparent outline-none bg-white">
-              <option value="">Todas</option>
-              <option value="software" {% if filter_category == "software" %}selected{% endif %}>💻 Software</option>
-              <option value="hardware" {% if filter_category == "hardware" %}selected{% endif %}>🖥️ Hardware</option>
-              <option value="email"    {% if filter_category == "email" %}selected{% endif %}>✉️ Email</option>
-            </select>
-          </div>
-          <div>
-            <label class="block text-xs font-medium text-slate-500 mb-1">Estado</label>
-            <select name="st" onchange="this.form.submit()"
-              class="px-3 py-2 text-sm rounded-lg border border-slate-200 focus:ring-2 focus:ring-indigo-500 focus:border-transparent outline-none bg-white">
-              <option value="">Todos</option>
-              {% for st in company_statuses %}
-              <option value="{{ st.slug }}" {% if filter_status == st.slug %}selected{% endif %}>{{ st.name }}</option>
-              {% endfor %}
-            </select>
-          </div>
-          {% if filter_category or filter_status %}
-          <a href="?tab=history" class="px-3 py-2 bg-slate-100 text-slate-600 text-sm rounded-lg hover:bg-slate-200 transition">
-            Limpiar
-          </a>
-          {% endif %}
-          <input type="hidden" name="tab" value="history" />
-        </form>
-      </div>
-
-      <!-- Tickets list -->
-      <div class="bg-white rounded-2xl border border-slate-100 shadow-sm overflow-hidden">
-        <div class="px-6 py-4 border-b border-slate-100 flex items-center justify-between">
-          <h2 class="font-semibold text-slate-800">Tickets de {{ company.name }}</h2>
-          <span class="text-xs text-slate-400">{{ history_tickets|length }} ticket{{ history_tickets|length|pluralize:"s" }}</span>
-        </div>
-
-        <div class="divide-y divide-slate-50">
-          {% for ticket in history_tickets %}
-          <a href="{% url 'portal_ticket' company.slug ticket.token %}"
-             class="flex items-start gap-4 px-6 py-4 hover:bg-slate-50 transition group">
-
-            <!-- Category icon -->
-            <div class="flex-shrink-0 mt-0.5">
-              {% if ticket.category == "software" %}
-              <div class="w-9 h-9 rounded-xl flex items-center justify-center text-lg" style="background:#EEF2FF">💻</div>
-              {% elif ticket.category == "hardware" %}
-              <div class="w-9 h-9 rounded-xl flex items-center justify-center text-lg" style="background:#FFFBEB">🖥️</div>
-              {% elif ticket.category == "email" %}
-              <div class="w-9 h-9 rounded-xl flex items-center justify-center text-lg" style="background:#ECFDF5">✉️</div>
-              {% endif %}
-            </div>
-
-            <!-- Content -->
-            <div class="flex-1 min-w-0">
-              <div class="flex items-center gap-2 mb-1 flex-wrap">
-                <code class="text-xs font-mono font-bold text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded tracking-wider">
-                  {{ ticket.token }}
-                </code>
-                {% if ticket.status %}
-                <span class="text-xs px-2 py-0.5 rounded-full text-white font-medium"
-                      style="background-color:{{ ticket.status.color }}">{{ ticket.status.name }}</span>
-                {% endif %}
-                {% if ticket.priority %}
-                <span class="text-xs px-2 py-0.5 rounded-full text-white font-medium"
-                      style="background-color:{{ ticket.priority.color }}">{{ ticket.priority.name }}</span>
-                {% endif %}
-              </div>
-              <p class="text-sm font-semibold text-slate-800 truncate group-hover:text-indigo-600 transition">
-                {{ ticket.subject }}
-              </p>
-              <p class="text-xs text-slate-400 mt-0.5">
-                {{ ticket.requester_name }}
-                {% if ticket.company_user and ticket.company_user.position %}
-                · {{ ticket.company_user.position }}
-                {% endif %}
-              </p>
-            </div>
-
-            <!-- Meta -->
-            <div class="text-right flex-shrink-0">
-              <p class="text-xs text-slate-400">{{ ticket.created_at|date:"d/m/Y" }}</p>
-              <p class="text-xs text-slate-300 mt-0.5">{{ ticket.created_at|date:"H:i" }}</p>
-              {% if ticket.status.is_closed_state %}
-              <span class="inline-block mt-1 w-2 h-2 rounded-full bg-emerald-400"></span>
-              {% else %}
-              <span class="inline-block mt-1 w-2 h-2 rounded-full bg-amber-400"></span>
-              {% endif %}
-            </div>
-          </a>
-          {% empty %}
-          <div class="px-6 py-16 text-center">
-            <div class="w-12 h-12 bg-slate-100 rounded-full flex items-center justify-center mx-auto mb-3">
-              <svg class="w-6 h-6 text-slate-300" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2"/>
-              </svg>
-            </div>
-            <p class="text-slate-400 text-sm">No hay tickets
-              {% if filter_category or filter_status %}con estos filtros{% else %}aún{% endif %}.
-            </p>
-          </div>
-          {% endfor %}
-        </div>
-      </div>
-      {% endif %}
-    </div>
-
-  </main>
 </div>
 
+<div class="grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
+
+  <!-- ── Nuevo ticket ── -->
+  <form id="nuevo" method="post" enctype="multipart/form-data" aria-labelledby="nuevo-title" class="card flex flex-col gap-5 p-5 sm:p-6">
+    {% csrf_token %}
+    <input type="hidden" name="action" value="create" />
+    <h2 id="nuevo-title" class="text-lg font-bold">Nuevo ticket</h2>
+
+    {% if create_form.non_field_errors %}
+    <div role="alert" class="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">{{ create_form.non_field_errors.0 }}</div>
+    {% endif %}
+
+    {% if not portal_user %}
+    <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+      <div>
+        <label for="{{ create_form.requester_name.id_for_label }}" class="label">Tu nombre</label>
+        {{ create_form.requester_name }}
+        {% if create_form.requester_name.errors %}<p class="mt-1 text-xs text-red-700">{{ create_form.requester_name.errors.0 }}</p>{% endif %}
+      </div>
+      <div>
+        <label for="{{ create_form.requester_email.id_for_label }}" class="label">Tu email de trabajo</label>
+        {{ create_form.requester_email }}
+        {% if create_form.requester_email.errors %}<p class="mt-1 text-xs text-red-700">{{ create_form.requester_email.errors.0 }}</p>{% endif %}
+      </div>
+      <p class="text-xs text-slate-600 sm:col-span-2">¿Tienes cuenta? <a href="{% url 'portal_login' company.slug %}" class="font-semibold text-brand-700 hover:text-brand-900">Entra</a> y el ticket queda en tu historial.</p>
+    </div>
+    {% endif %}
+
+    <fieldset class="flex flex-col gap-2">
+      <legend class="label">¿Qué tipo de problema es?</legend>
+      <div class="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+        {% for c in category_cards %}
+        <label class="relative flex cursor-pointer flex-col gap-1 rounded-xl border-[1.5px] border-slate-200 p-3.5 transition-colors hover:border-brand-300 has-[:checked]:border-brand-500 has-[:checked]:bg-brand-50">
+          <span class="flex items-center justify-between">
+            <span class="flex h-8 w-8 items-center justify-center rounded-lg bg-slate-100 text-slate-700">{% icon c.icon "w-[17px] h-[17px]" %}</span>
+            <input type="radio" name="category" value="{{ c.value }}" required class="h-4 w-4 accent-brand-600"
+                   {% if create_form.category.value == c.value %}checked{% endif %} />
+          </span>
+          <span class="text-sm font-semibold">{{ c.label }}</span>
+          <span class="text-xs text-slate-600">{{ c.desc }}</span>
+        </label>
+        {% endfor %}
+      </div>
+      {% if create_form.category.errors %}<p class="text-xs text-red-700">{{ create_form.category.errors.0 }}</p>{% endif %}
+    </fieldset>
+
+    <div>
+      <label for="{{ create_form.subject.id_for_label }}" class="label">Asunto</label>
+      {{ create_form.subject }}
+      {% if create_form.subject.errors %}<p class="mt-1 text-xs text-red-700">{{ create_form.subject.errors.0 }}</p>{% endif %}
+    </div>
+    <div>
+      <label for="{{ create_form.description.id_for_label }}" class="label">Cuéntanos qué pasa</label>
+      {{ create_form.description }}
+      {% if create_form.description.errors %}<p class="mt-1 text-xs text-red-700">{{ create_form.description.errors.0 }}</p>{% endif %}
+    </div>
+
+    <fieldset class="flex flex-col gap-2">
+      <legend class="label">¿Puedes seguir trabajando?</legend>
+      <div class="flex flex-wrap gap-2">
+        {% for radio in create_form.impact_work %}
+        <label class="flex min-h-[40px] cursor-pointer items-center gap-2 rounded-full border-[1.5px] border-slate-200 px-3.5 text-[13px] text-slate-700 hover:border-brand-300 has-[:checked]:border-brand-500 has-[:checked]:bg-brand-50 has-[:checked]:font-semibold has-[:checked]:text-brand-900 [&>input]:accent-brand-600">{{ radio.tag }} {{ radio.choice_label }}</label>
+        {% endfor %}
+      </div>
+      {% if create_form.impact_work.errors %}<p class="text-xs text-red-700">{{ create_form.impact_work.errors.0 }}</p>{% endif %}
+    </fieldset>
+    <fieldset class="flex flex-col gap-2">
+      <legend class="label">¿A quién afecta?</legend>
+      <div class="flex flex-wrap gap-2">
+        {% for radio in create_form.impact_scope %}
+        <label class="flex min-h-[40px] cursor-pointer items-center gap-2 rounded-full border-[1.5px] border-slate-200 px-3.5 text-[13px] text-slate-700 hover:border-brand-300 has-[:checked]:border-brand-500 has-[:checked]:bg-brand-50 has-[:checked]:font-semibold has-[:checked]:text-brand-900 [&>input]:accent-brand-600">{{ radio.tag }} {{ radio.choice_label }}</label>
+        {% endfor %}
+      </div>
+      {% if create_form.impact_scope.errors %}<p class="text-xs text-red-700">{{ create_form.impact_scope.errors.0 }}</p>{% endif %}
+    </fieldset>
+
+    <p id="priority-estimate" role="status" class="hidden items-start gap-2.5 rounded-xl bg-brand-50 px-4 py-3 text-[13px] leading-relaxed text-brand-900">
+      {% icon "clock" "mt-0.5 w-4 h-4 flex-shrink-0" %}<span></span>
+    </p>
+    {{ priorities_by_slug|json_script:"priorities-data" }}
+
+    {% if create_form.show_equipment %}
+    <div>
+      <label for="{{ create_form.equipment.id_for_label }}" class="label">Equipo afectado <span class="font-normal text-slate-600">(opcional)</span></label>
+      {{ create_form.equipment }}
+      {% if create_form.equipment.errors %}<p class="mt-1 text-xs text-red-700">{{ create_form.equipment.errors.0 }}</p>{% endif %}
+    </div>
+    {% endif %}
+
+    <div>
+      <label for="file-upload" id="dropzone" class="flex cursor-pointer items-center gap-3 rounded-xl border-2 border-dashed border-slate-300 px-4 py-4 text-[13px] text-slate-600 transition-colors hover:border-brand-400 hover:bg-brand-50/50">
+        {% icon "paperclip" "w-5 h-5 flex-shrink-0 text-slate-500" %}
+        <span>Arrastra capturas o archivos aquí, o <span class="font-semibold text-brand-700">búscalos</span>. Hasta 5 archivos de 10 MB.</span>
+      </label>
+      {{ create_form.attachments }}
+      <ul id="file-list" class="mt-2 flex flex-col gap-1 text-xs text-slate-700"></ul>
+    </div>
+
+    <button type="submit" class="btn-primary min-h-[46px] text-[15px]">Enviar ticket</button>
+  </form>
+
+  <!-- ── Columna derecha ── -->
+  <div class="flex flex-col gap-4">
+    {% if portal_user %}
+    <section aria-labelledby="mine-title" class="flex flex-col gap-3">
+      <div class="flex items-baseline gap-2">
+        <h2 id="mine-title" class="text-lg font-bold">Mis tickets</h2>
+        {% if my_total %}<span class="text-xs text-slate-600">{{ my_total }}</span>{% endif %}
+      </div>
+      {% for t in my_tickets %}
+      <article class="card flex flex-col gap-2.5 p-4">
+        <div class="flex flex-wrap items-center gap-2">
+          <code class="rounded-md bg-brand-50 px-2 py-0.5 font-mono text-xs font-semibold text-brand-800">{{ t.token }}</code>
+          <span class="chip {{ t.progress.chip }}"><span class="chip-dot {{ t.progress.dot }}"></span>{{ t.progress.label }}</span>
+          <span class="ml-auto text-xs text-slate-600">{{ t.created_at|date:"d/m/Y" }}</span>
+        </div>
+        <a href="{% url 'portal_ticket' company.slug t.token %}" class="text-[15px] font-semibold leading-snug text-slate-900 hover:text-brand-700">{{ t.subject }}</a>
+        <ol aria-label="Progreso: {{ t.progress.label }}" class="grid grid-cols-4 gap-1.5">
+          {% for s in t.progress.steps %}
+          <li class="flex flex-col gap-1" {% if s.current %}aria-current="step"{% endif %}>
+            <span class="h-1.5 rounded-full {% if s.done %}{% if s.current and t.progress.waiting %}bg-violet-500{% else %}bg-brand-600{% endif %}{% else %}bg-slate-200{% endif %}"></span>
+            <span class="text-[11px] leading-tight {% if s.current %}font-semibold text-slate-900{% else %}text-slate-600{% endif %}">{{ s.label }}</span>
+          </li>
+          {% endfor %}
+        </ol>
+        <p class="text-xs text-slate-600">{{ t.progress.note }}</p>
+        {% if t.progress.waiting %}
+        <a href="{% url 'portal_ticket' company.slug t.token %}#responder" class="btn-primary btn-sm w-fit">{% icon "message" "w-4 h-4" %} Responder</a>
+        {% endif %}
+        {% if t.progress.asks_csat %}
+        <div class="flex flex-wrap items-center gap-2 rounded-lg bg-emerald-50 px-3 py-2.5">
+          <span class="mr-auto text-[13px] font-semibold text-emerald-900">¿Quedó solucionado?</span>
+          <form method="post" action="{% url 'portal_ticket' company.slug t.token %}">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="csat" /><input type="hidden" name="answer" value="yes" />
+            <input type="hidden" name="next" value="{{ request.get_full_path }}" />
+            <button type="submit" class="btn-sm btn border border-emerald-300 bg-white text-emerald-800 hover:bg-emerald-100">Sí, todo bien</button>
+          </form>
+          <a href="{% url 'portal_ticket' company.slug t.token %}?solucionado=no#csat" class="btn-sm btn border border-slate-200 bg-white text-slate-700 hover:bg-slate-50">No, sigue el problema</a>
+        </div>
+        {% endif %}
+      </article>
+      {% empty %}
+      <div class="card px-5 py-10 text-center">
+        <div class="mx-auto mb-3 flex h-10 w-10 items-center justify-center rounded-full bg-slate-100 text-slate-500">{% icon "inbox" "w-5 h-5" %}</div>
+        <p class="text-sm font-semibold text-slate-700">Todavía no tienes tickets</p>
+        <p class="mt-1 text-xs text-slate-600">Cuando crees uno, aquí verás en qué va.</p>
+      </div>
+      {% endfor %}
+      {% if more_tickets %}
+      <a href="?todos=1" class="btn-secondary w-fit">Ver todos mis tickets ({{ my_total }})</a>
+      {% endif %}
+    </section>
+    {% else %}
+    <section aria-labelledby="track-title" class="card flex flex-col gap-3 p-5">
+      <h2 id="track-title" class="text-base font-bold">Seguir un ticket</h2>
+      <p class="text-[13px] text-slate-600">Escribe el código de 12 caracteres que te llegó por email.</p>
+      <form method="post" class="flex flex-col gap-2 sm:flex-row">
+        {% csrf_token %}<input type="hidden" name="action" value="search" />
+        <label for="{{ search_form.token.id_for_label }}" class="sr-only">Código del ticket</label>
+        {{ search_form.token }}
+        <button type="submit" class="btn-secondary min-h-[46px]">Buscar</button>
+      </form>
+      {% if search_form.token.errors %}<p class="text-xs text-red-700">{{ search_form.token.errors.0 }}</p>{% endif %}
+    </section>
+    <section class="card flex flex-col items-start gap-3 p-5" aria-labelledby="login-title">
+      <span class="flex h-10 w-10 items-center justify-center rounded-full bg-brand-50 text-brand-700">{% icon "lock" "w-5 h-5" %}</span>
+      <h2 id="login-title" class="text-base font-bold">Inicia sesión para ver tus tickets</h2>
+      <p class="text-[13px] leading-relaxed text-slate-600">El historial es privado: cada persona ve los suyos y la jefatura ve los de toda la empresa. Puedes entrar con tu contraseña o con un enlace que te enviamos por email.</p>
+      <a href="{% url 'portal_login' company.slug %}" class="btn-primary">Entrar</a>
+    </section>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
 <script>
-// ── Tab navigation ──
-function showTab(name) {
-  document.getElementById('panel-form').classList.toggle('hidden', name !== 'form');
-  document.getElementById('panel-history').classList.toggle('hidden', name !== 'history');
-  document.getElementById('tab-form').className = name === 'form'
-    ? 'portal-tab px-4 py-1.5 rounded-md text-sm font-medium transition bg-white text-slate-800 shadow-sm'
-    : 'portal-tab px-4 py-1.5 rounded-md text-sm font-medium transition text-slate-500 hover:text-slate-700';
-  document.getElementById('tab-history').className = name === 'history'
-    ? 'portal-tab px-4 py-1.5 rounded-md text-sm font-medium transition bg-white text-slate-800 shadow-sm'
-    : 'portal-tab px-4 py-1.5 rounded-md text-sm font-medium transition text-slate-500 hover:text-slate-700';
-}
-
-// Show history tab if URL has ?tab=history or filters active
-const params = new URLSearchParams(window.location.search);
-if (params.get('tab') === 'history' || params.get('cat') || params.get('st')) {
-  showTab('history');
-}
-
-// ── Category card selector ──
-const hiddenInput = document.querySelector('input[name="category"]');
-const cards = document.querySelectorAll('.category-card');
-const preselected = hiddenInput?.value;
-
-cards.forEach(card => {
-  if (preselected && preselected === card.dataset.slug) activateCard(card);
-  card.addEventListener('click', () => {
-    cards.forEach(c => deactivateCard(c));
-    activateCard(card);
-    if (hiddenInput) hiddenInput.value = card.dataset.slug;
-  });
-});
-
-function activateCard(card) {
-  card.style.borderColor = card.dataset.border;
-  card.style.backgroundColor = card.dataset.bg;
-  card.querySelector('input[type=radio]').checked = true;
-}
-function deactivateCard(card) {
-  card.style.borderColor = '';
-  card.style.backgroundColor = '';
-  card.querySelector('input[type=radio]').checked = false;
-}
-
-// ── File list display ──
-document.getElementById('file-upload')?.addEventListener('change', function() {
-  const list = document.getElementById('file-list');
-  list.innerHTML = '';
-  [...this.files].forEach(f => {
-    list.innerHTML += `<div class="text-xs text-slate-500 flex items-center gap-1">📎 ${f.name}</div>`;
-  });
-});
-
-// ── Prioridad estimada según el impacto (misma regla que Ticket.priority_slug_for_impact) ──
-(function () {
+(() => {
+  // Prioridad estimada según el impacto (misma regla que Ticket.priority_slug_for_impact)
   const box = document.getElementById('priority-estimate');
-  const dataEl = document.getElementById('priorities-data');
-  if (!box || !dataEl) return;
-  const priorities = JSON.parse(dataEl.textContent);
+  const priorities = JSON.parse(document.getElementById('priorities-data').textContent);
   function slugFor(work, scope) {
     if (work === 'no') return scope === 'all' ? 'critical' : 'high';
     if (work === 'hard') return scope === 'me' ? 'medium' : 'high';
@@ -443,28 +204,38 @@ document.getElementById('file-upload')?.addEventListener('change', function() {
   function update() {
     const work = document.querySelector('input[name="impact_work"]:checked');
     const scope = document.querySelector('input[name="impact_scope"]:checked');
-    document.querySelectorAll('.impact-pill').forEach(l => {
-      const on = l.querySelector('input').checked;
-      l.classList.toggle('border-indigo-500', on);
-      l.classList.toggle('bg-indigo-50', on);
-    });
-    if (!work || !scope) { box.classList.add('hidden'); return; }
-    const p = priorities[slugFor(work.value, scope.value)];
-    if (!p) { box.classList.add('hidden'); return; }
-    box.textContent = `Prioridad estimada: ${p.name}. Te respondemos en menos de ${p.hours} horas. Soporte la confirma al revisar tu caso.`;
-    box.classList.remove('hidden');
+    const p = work && scope ? priorities[slugFor(work.value, scope.value)] : null;
+    if (!p) { box.classList.add('hidden'); box.classList.remove('flex'); return; }
+    const text = box.querySelector('span:last-child');
+    const strong = document.createElement('strong');
+    strong.textContent = `Prioridad estimada: ${p.name}.`;
+    text.replaceChildren(strong, ` Te respondemos en menos de ${p.hours} horas. Soporte la confirma al revisar tu caso.`);
+    box.classList.remove('hidden'); box.classList.add('flex');
   }
   document.querySelectorAll('input[name="impact_work"], input[name="impact_scope"]').forEach(i => i.addEventListener('change', update));
   update();
-})();
 
-// Auto-dismiss messages
-setTimeout(() => {
-  document.querySelectorAll('.fixed .rounded-xl').forEach(el => {
-    el.style.transition = 'opacity 0.5s';
-    el.style.opacity = '0';
-    setTimeout(() => el.remove(), 500);
+  // Adjuntos: lista de nombres y arrastrar y soltar
+  const input = document.getElementById('file-upload');
+  const zone = document.getElementById('dropzone');
+  const list = document.getElementById('file-list');
+  function showFiles() {
+    list.replaceChildren(...[...input.files].map(f => {
+      const li = document.createElement('li');
+      li.textContent = `${f.name} · ${(f.size / 1048576).toFixed(1)} MB`;
+      return li;
+    }));
+  }
+  input?.addEventListener('change', showFiles);
+  ['dragenter', 'dragover'].forEach(ev => zone?.addEventListener(ev, e => { e.preventDefault(); zone.classList.add('border-brand-500', 'bg-brand-50'); }));
+  ['dragleave', 'drop'].forEach(ev => zone?.addEventListener(ev, e => { e.preventDefault(); zone.classList.remove('border-brand-500', 'bg-brand-50'); }));
+  zone?.addEventListener('drop', e => { if (e.dataTransfer.files.length) { input.files = e.dataTransfer.files; showFiles(); } });
+
+  // Evita enviar dos veces el mismo ticket
+  document.getElementById('nuevo')?.addEventListener('submit', e => {
+    const b = e.target.querySelector('button[type=submit]');
+    setTimeout(() => { b.disabled = true; b.textContent = 'Enviando…'; }, 0);
   });
-}, 4000);
+})();
 </script>
-{% endblock layout %}
+{% endblock %}

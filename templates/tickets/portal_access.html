@@ -1,0 +1,76 @@
+{% extends "base.html" %}
+{% load ui %}
+{% block title %}{% if mode == "magic" %}Entrar{% elif mode == "reset" %}Recuperar contraseña{% else %}Crear contraseña{% endif %} — Soporte TI {{ company.name }}{% endblock %}
+
+{% block layout %}
+<main class="flex min-h-screen flex-col items-center justify-center gap-5 bg-slate-50 px-4 py-10">
+  {% include "tickets/partials/portal_brand.html" %}
+
+  <div class="flex w-full max-w-[400px] flex-col gap-4 rounded-2xl border border-slate-200 bg-white p-6 sm:p-7">
+    {% if mode == "reset" %}
+      <h1 class="text-lg font-bold">Recuperar contraseña</h1>
+      {% if sent %}
+      <div role="status" class="flex flex-col items-center gap-3 py-2 text-center">
+        <span class="flex h-12 w-12 items-center justify-center rounded-full bg-emerald-50 text-emerald-700">{% icon "mail" "w-6 h-6" %}</span>
+        <p class="text-[13px] leading-relaxed text-slate-600">{{ link_sent_message }}</p>
+      </div>
+      {% else %}
+      <p class="text-[13px] leading-relaxed text-slate-600">Escribe tu email de trabajo y te enviamos un enlace para crear una contraseña nueva.</p>
+      <form method="post" class="flex flex-col gap-4">
+        {% csrf_token %}
+        <div>
+          <label for="email" class="label">Email de trabajo</label>
+          <input id="email" type="email" name="email" value="{{ email }}" required autocomplete="email" autofocus class="field min-h-[44px]" />
+        </div>
+        <button type="submit" class="btn-primary min-h-[46px]">Enviarme el enlace</button>
+      </form>
+      {% endif %}
+
+    {% elif not link_user %}
+      <div role="alert" class="flex flex-col items-center gap-3 py-2 text-center">
+        <span class="flex h-12 w-12 items-center justify-center rounded-full bg-amber-50 text-amber-800">{% icon "clock" "w-6 h-6" %}</span>
+        <h1 class="text-lg font-bold">Este enlace ya no sirve</h1>
+        <p class="text-[13px] leading-relaxed text-slate-600">Venció o ya se usó. Pide uno nuevo: llega en unos minutos.</p>
+        {% if mode == "magic" %}
+        <a href="{% url 'portal_login' company.slug %}?modo=enlace" class="btn-primary">Pedir otro enlace</a>
+        {% else %}
+        <a href="{% url 'portal_password_reset' company.slug %}" class="btn-primary">Pedir otro enlace</a>
+        {% endif %}
+      </div>
+
+    {% elif mode == "magic" %}
+      <form method="post" class="flex flex-col items-center gap-3 py-2 text-center">
+        {% csrf_token %}
+        <span class="flex h-12 w-12 items-center justify-center rounded-full bg-brand-50 text-brand-700">{% icon "user" "w-6 h-6" %}</span>
+        <h1 class="text-lg font-bold">Hola, {{ link_user.name.split.0 }}</h1>
+        <p class="text-[13px] text-slate-600">Entrarás al portal como <strong>{{ link_user.email }}</strong>.</p>
+        <button type="submit" class="btn-primary min-h-[46px] w-full text-[15px]">Entrar al portal</button>
+      </form>
+
+    {% else %}
+      <h1 class="text-lg font-bold">{% if link_user.password %}Crea una contraseña nueva{% else %}Crea tu contraseña{% endif %}</h1>
+      <p class="text-[13px] text-slate-600">Para <strong>{{ link_user.email }}</strong>. Al guardarla entras al portal.</p>
+      {% if errors %}
+      <div role="alert" class="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-800">
+        {% for e in errors %}<p>{{ e }}</p>{% endfor %}
+      </div>
+      {% endif %}
+      <form method="post" class="flex flex-col gap-4">
+        {% csrf_token %}
+        <input type="email" value="{{ link_user.email }}" autocomplete="username" class="hidden" readonly aria-hidden="true" tabindex="-1" />
+        <div>
+          <label for="password1" class="label">Contraseña</label>
+          <input id="password1" type="password" name="password1" required minlength="8" autocomplete="new-password" autofocus class="field min-h-[44px]" aria-describedby="pw-help" />
+          <p id="pw-help" class="help">Al menos 8 caracteres. Evita tu nombre o algo muy común.</p>
+        </div>
+        <div>
+          <label for="password2" class="label">Repítela</label>
+          <input id="password2" type="password" name="password2" required minlength="8" autocomplete="new-password" class="field min-h-[44px]" />
+        </div>
+        <button type="submit" class="btn-primary min-h-[46px]">Guardar y entrar</button>
+      </form>
+    {% endif %}
+  </div>
+  <a href="{% url 'portal_home' company.slug %}" class="text-[13px] font-semibold text-brand-700 hover:text-brand-900">Volver al portal</a>
+</main>
+{% endblock %}
