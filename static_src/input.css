@@ -52,11 +52,27 @@
 
   /* Tablas */
   .table { @apply w-full border-collapse text-[13px]; }
-  .table th { @apply px-3 py-2.5 text-left font-semibold text-slate-600 bg-slate-50 whitespace-nowrap; }
-  .table td { @apply px-3 py-3 border-t border-slate-100 align-middle; }
-  .table tbody tr { @apply transition-colors hover:bg-slate-50; }
+  /* :where() deja la especificidad en una clase, así text-right o px-5 en la celda sí ganan */
+  .table :where(th) { @apply px-3 py-2.5 text-left font-semibold text-slate-600 bg-slate-50 whitespace-nowrap; }
+  .table :where(td) { @apply px-3 py-3 border-t border-slate-100 align-middle; }
+  .table :where(tbody tr) { @apply transition-colors hover:bg-slate-50; }
 
   .kbd { @apply font-mono text-[11px] text-slate-600 border border-slate-200 rounded px-1.5 py-px; }
+
+  /* Interruptor accesible: un checkbox nativo con aspecto de switch */
+  .switch {
+    @apply relative h-6 w-11 flex-shrink-0 cursor-pointer appearance-none rounded-full bg-slate-300 transition-colors;
+  }
+  .switch:checked { @apply bg-brand-600; }
+  .switch::after {
+    content: "";
+    @apply absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform;
+  }
+  .switch:checked::after { @apply translate-x-5; }
+
+  /* Tablero: tarjeta que se está arrastrando y columna de destino */
+  .kanban-card.is-dragging { @apply opacity-50; }
+  .kanban-col.is-over { @apply ring-2 ring-brand-500 ring-offset-2; }
 }
 
 @media (prefers-reduced-motion: reduce) {

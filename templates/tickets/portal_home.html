@@ -186,6 +186,15 @@
                 <p class="text-red-500 text-xs mt-1">{{ create_form.description.errors.0 }}</p>
                 {% endif %}
               </div>
+              {% if create_form.show_equipment %}
+              <div>
+                <label for="{{ create_form.equipment.id_for_label }}" class="block text-sm font-medium text-slate-600 mb-1.5">Equipo afectado <span class="font-normal text-slate-500">(opcional)</span></label>
+                {{ create_form.equipment }}
+                {% if create_form.equipment.errors %}
+                <p class="text-red-600 text-xs mt-1">{{ create_form.equipment.errors.0 }}</p>
+                {% endif %}
+              </div>
+              {% endif %}
               <fieldset>
                 <legend class="block text-sm font-medium text-slate-600 mb-1.5">¿Puedes seguir trabajando? *</legend>
                 <div class="flex flex-wrap gap-2">

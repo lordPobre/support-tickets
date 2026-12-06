@@ -20,9 +20,15 @@ from django.utils.html import format_html
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.utils.text import slugify
 
-from .models import CannedResponse, Company, CompanyUser, Ticket, TicketStatus, TicketPriority
+from .models import (
+    CannedResponse, Company, CompanyUser, Equipment, Ticket, TicketStatus, TicketPriority, RESOLVED_SLUG,
+)
+from .services import (
+    apply_status, change_status_and_notify, clp as _clp, on_client_reply, record_csat,
+    run_automations_safely,
+)
 from .forms import TicketPublicForm, TicketCommentForm, TicketSearchForm
-from .exports import generate_ticket_pdf, generate_ticket_image
+from .exports import build_billing_pdf, generate_ticket_pdf, generate_ticket_image
 
 
 # ─────────────────────────────────────────────────────────────
@@ -234,6 +240,7 @@ def _list_context(request, filters, tickets):
 
 @login_required
 def dashboard(request):
+    run_automations_safely()
     now = timezone.now()
     tickets = Ticket.objects.select_related("company", "status", "priority")
     open_q = ~Q(status__is_closed_state=True)
@@ -312,6 +319,7 @@ def dashboard(request):
 
 @login_required
 def ticket_list(request):
+    run_automations_safely()
     tickets, filters = _filter_tickets(request, default_view="open")
     return render(request, "tickets/ticket_list.html", _list_context(request, filters, tickets))
 
@@ -348,15 +356,21 @@ def ticket_bulk(request):
         messages.success(request, msg)
     elif action in ("billed", "unbilled"):
         flag = action == "billed"
-        changed = 0
+        changed = skipped = 0
         for ticket in tickets:
+            if ticket.cobro_id:
+                skipped += 1  # su facturación la maneja el cobro (anularlo lo libera)
+                continue
             if ticket.is_billed != flag:
                 ticket.is_billed = flag
                 ticket.save(update_fields=["is_billed"])
                 ticket.log_event("billed", "Marcado como facturado" if flag else "Desmarcado como facturado",
                                  actor=actor)
                 changed += 1
-        messages.success(request, f"{changed} ticket(s) {'marcados' if flag else 'desmarcados'} como facturados.")
+        msg = f"{changed} ticket(s) {'marcados' if flag else 'desmarcados'} como facturados."
+        if skipped:
+            msg += f" {skipped} no se tocaron porque están en un cobro emitido."
+        messages.success(request, msg)
     else:
         messages.error(request, "Acción no reconocida.")
     return redirect(next_url)
@@ -366,38 +380,17 @@ def _actor(request):
     return request.user.get_full_name() or request.user.username
 
 
-def _clp(value):
-    return "sin valor" if value is None else "$ " + f"{int(value):,}".replace(",", ".")
-
-
 def _get_status(status_id):
     if not str(status_id or "").isdigit():
         return None
     return TicketStatus.objects.filter(pk=status_id).first()
 
 
-def apply_status(ticket, status, actor):
-    """
-    Cambia el estado, ajusta closed_at y deja registro. Devuelve True si cambió.
-    No envía emails: quien llama decide (para no mandar dos correos por una acción).
-    """
-    if ticket.status_id == status.pk:
-        return False
-    old_name = ticket.status.name if ticket.status else "sin estado"
-    ticket.status = status
-    if status.is_closed_state:
-        if not ticket.closed_at:
-            ticket.closed_at = timezone.now()
-    else:
-        ticket.closed_at = None  # reabierto: deja de contar como cerrado
-    ticket.save(update_fields=["status", "closed_at"])
-    ticket.log_event("status", f"Estado: {old_name} → {status.name}", actor=actor, is_public=True)
-    return True
-
-
 @login_required
 def ticket_detail(request, token):
-    ticket = get_object_or_404(Ticket.objects.select_related("company", "status", "priority"), token=token)
+    ticket = get_object_or_404(
+        Ticket.objects.select_related("company", "status", "priority", "equipment", "cobro"), token=token
+    )
     comment_form = TicketCommentForm()
     actor = _actor(request)
 
@@ -460,9 +453,8 @@ def ticket_detail(request, token):
             status = _get_status(request.POST.get("status_id"))
             if not status:
                 messages.error(request, "Estado no encontrado.")
-            elif apply_status(ticket, status, actor):
+            elif change_status_and_notify(ticket, status, actor):
                 if status.notify_client:
-                    ticket.send_status_update_email(status.name)
                     messages.success(request, f"Estado cambiado a {status.name}. Se avisó al cliente.")
                 else:
                     messages.success(request, f"Estado cambiado a {status.name}.")
@@ -481,7 +473,30 @@ def ticket_detail(request, token):
                 messages.success(request, f"Prioridad cambiada a {priority.name}. El SLA se recalculó.")
             return redirect(request.get_full_path())
 
+        elif action == "update_equipment":
+            equipment_id = request.POST.get("equipment_id", "")
+            equipment = (
+                Equipment.objects.filter(pk=equipment_id, company=ticket.company).first()
+                if equipment_id.isdigit() else None
+            )
+            if equipment_id and not equipment:
+                messages.error(request, "Ese equipo no es de esta empresa.")
+            elif (equipment.pk if equipment else None) != ticket.equipment_id:
+                ticket.equipment = equipment
+                ticket.save(update_fields=["equipment"])
+                ticket.log_event(
+                    "equipment",
+                    f"Equipo: {equipment.brand} {equipment.model} ({equipment.serial_number})"
+                    if equipment else "Equipo: sin equipo asociado",
+                    actor=actor,
+                )
+                messages.success(request, "Equipo actualizado.")
+            return redirect(request.get_full_path())
+
         elif action == "toggle_billed":
+            if ticket.cobro_id:
+                messages.error(request, f"Este ticket está en el cobro {ticket.cobro.number}. Para liberarlo, anula el cobro.")
+                return redirect(request.get_full_path())
             ticket.is_billed = not ticket.is_billed
             ticket.save(update_fields=["is_billed"])
             ticket.log_event(
@@ -525,8 +540,31 @@ def ticket_detail(request, token):
         "priorities": TicketPriority.objects.all(),
         "canned_responses": canned,
         "resolved_status": resolved_status,
+        "equipment_choices": Equipment.objects.filter(company=ticket.company).exclude(
+            Q(status="retired") & ~Q(pk=ticket.equipment_id or 0)
+        ).select_related("assigned_to"),
+        "equipment_insight": _equipment_insight(ticket),
     })
     return render(request, "tickets/ticket_detail.html", context)
+
+
+EQUIPMENT_PATTERN_DAYS = 60
+EQUIPMENT_PATTERN_COUNT = 3
+
+
+def _equipment_insight(ticket):
+    """Aviso cuando el equipo del ticket acumula tickets: puede convenir reemplazarlo."""
+    if not ticket.equipment_id:
+        return None
+    since = timezone.now() - timedelta(days=EQUIPMENT_PATTERN_DAYS)
+    count = Ticket.objects.filter(equipment_id=ticket.equipment_id, created_at__gte=since).count()
+    if count < EQUIPMENT_PATTERN_COUNT:
+        return None
+    return {
+        "count": count,
+        "days": EQUIPMENT_PATTERN_DAYS,
+        "url": reverse("inventory_detail", args=[ticket.equipment_id]),
+    }
 
 
 # ─────────────────────────────────────────────────────────────
@@ -585,7 +623,11 @@ def portal_home(request, company_slug):
     company = get_object_or_404(Company, slug=company_slug, is_active=True)
     portal_user = _get_portal_user(request, company)
     search_form = TicketSearchForm()
-    create_form = TicketPublicForm(company=company, portal_user=portal_user)
+    equipo = request.GET.get("equipo", "")
+    create_form = TicketPublicForm(
+        company=company, portal_user=portal_user,
+        initial={"equipment": equipo} if equipo.isdigit() else None,
+    )
 
     if request.method == "POST":
         action = request.POST.get("action")
@@ -667,6 +709,19 @@ def portal_ticket(request, company_slug, token):
     ticket = get_object_or_404(Ticket, token=token, company=company)
     comment_form = TicketCommentForm()
 
+    if request.method == "POST" and request.POST.get("action") == "csat":
+        portal_user = _get_portal_user(request, company)
+        who = portal_user.name if portal_user else ticket.requester_name
+        answer = request.POST.get("answer", "")
+        if record_csat(ticket, answer, who, request.POST.get("comment", "")):
+            if answer == "yes":
+                messages.success(request, "¡Gracias por confirmar! Cerramos el ticket.")
+            else:
+                messages.success(request, "Gracias por avisar. Reabrimos el ticket y soporte ya recibió tu mensaje.")
+        else:
+            messages.error(request, "Este ticket ya no está esperando esa respuesta.")
+        return redirect("portal_ticket", company_slug=company_slug, token=token)
+
     if request.method == "POST":
         comment_form = TicketCommentForm(request.POST)
         if comment_form.is_valid():
@@ -680,6 +735,7 @@ def portal_ticket(request, company_slug, token):
             comment.is_staff = False
             comment.is_internal = False
             comment.save()
+            on_client_reply(ticket, comment.author_name)
             ticket.send_client_reply_notification(comment)
             messages.success(request, "Tu mensaje fue enviado.")
             return redirect("portal_ticket", company_slug=company_slug, token=token)
@@ -688,6 +744,8 @@ def portal_ticket(request, company_slug, token):
     context = {
         "company": company,
         "ticket": ticket,
+        "asks_csat": ticket.asks_csat(),
+        "csat_hint": request.GET.get("solucionado", ""),
         "comment_form": comment_form,
         "public_comments": public_comments,
         "category_meta": CATEGORY_META,
@@ -919,146 +977,32 @@ def ticket_export_excel(request):
 
 @login_required
 def ticket_export_billing_pdf(request):
-    from reportlab.lib.pagesizes import A4
-    from reportlab.lib import colors
-    from reportlab.lib.units import cm
-    from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer, HRFlowable
-    from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
-    from reportlab.lib.enums import TA_CENTER, TA_RIGHT
-    import io
-
-    # ── Mismos filtros que la lista de tickets ──
+    """PDF de cobro de la lista filtrada (sin número: para los cobros con número, ver Cobros)."""
     tickets, filters = _filter_tickets(request)
-    company_id = filters["company"]
-    date_from = filters["date_from"]
-    date_to = filters["date_to"]
 
-    # Nombre de empresa para el encabezado del PDF
     # order_by() vacío: si no, el orden por fecha entra al DISTINCT y cuenta un nombre por ticket
     companies = list(tickets.order_by().values_list("company__name", flat=True).distinct())
+    company_id = filters["company"]
     if len(companies) == 1:
         company_name = companies[0]
-        filename_slug = slugify(company_name).replace("-", "_") or "cobro"
-    elif company_id.isdigit():
-        try:
-            company_name = Company.objects.get(pk=company_id).name
-            filename_slug = slugify(company_name).replace("-", "_") or "cobro"
-        except Company.DoesNotExist:
-            company_name = "Varias empresas"
-            filename_slug = "cobro"
+    elif company_id.isdigit() and Company.objects.filter(pk=company_id).exists():
+        company_name = Company.objects.get(pk=company_id).name
     else:
-        company_name = "Todas las empresas"
-        filename_slug = "cobro"
+        company_name = "Varias empresas" if company_id else "Todas las empresas"
+    filename_slug = slugify(company_name).replace("-", "_") if len(companies) == 1 or company_id else "cobro"
 
-    # ── Construir PDF ──
-    buffer = io.BytesIO()
-    doc = SimpleDocTemplate(
-        buffer, pagesize=A4,
-        rightMargin=2*cm, leftMargin=2*cm,
-        topMargin=2*cm, bottomMargin=2*cm,
-    )
-
-    styles = getSampleStyleSheet()
-    brand   = colors.HexColor("#4F46E5")
-    dark    = colors.HexColor("#111827")
-    muted   = colors.HexColor("#6B7280")
-    light   = colors.HexColor("#F9FAFB")
-    border  = colors.HexColor("#E5E7EB")
-
-    s_title  = ParagraphStyle("t",  fontSize=22, textColor=brand,  fontName="Helvetica-Bold", spaceAfter=10)
-    s_sub    = ParagraphStyle("s",  fontSize=11, textColor=dark,   fontName="Helvetica-Bold", spaceAfter=4)
-    s_meta   = ParagraphStyle("m",  fontSize=9,  textColor=muted,  fontName="Helvetica")
-    s_center = ParagraphStyle("c",  fontSize=9,  fontName="Helvetica", alignment=TA_CENTER)
-    s_right  = ParagraphStyle("r",  fontSize=9,  fontName="Helvetica", alignment=TA_RIGHT)
-
-    now = timezone.localtime(timezone.now())
-    meses = ["enero","febrero","marzo","abril","mayo","junio",
-             "julio","agosto","septiembre","octubre","noviembre","diciembre"]
-    fecha_str = f"{now.day} de {meses[now.month-1]} de {now.year}"
-
-    story = []
-    story.append(Paragraph("Perseus Technology", s_title))
-    story.append(Spacer(1, 0.15*cm))
-    story.append(Paragraph("Detalle de Cobro — Soporte TI", s_sub))
-    story.append(Spacer(1, 0.2*cm))
-    story.append(Paragraph(f"Empresa: <b>{company_name}</b>", s_meta))
-    story.append(Paragraph(f"Fecha de emisión: {fecha_str}", s_meta))
-    if date_from or date_to:
-        rango = f"{date_from or '—'} al {date_to or '—'}"
-        story.append(Paragraph(f"Período: {rango}", s_meta))
-    story.append(Spacer(1, 0.4*cm))
-    story.append(HRFlowable(width="100%", thickness=1.5, color=brand))
-    story.append(Spacer(1, 0.4*cm))
-
-    col_widths = [3.0*cm, 6.0*cm, 2.8*cm, 2.4*cm, 2.8*cm]
-    header = [
-        Paragraph("<b>Token</b>",     s_center),
-        Paragraph("<b>Asunto</b>",    s_center),
-        Paragraph("<b>Categoría</b>", s_center),
-        Paragraph("<b>Estado</b>",    s_center),
-        Paragraph("<b>Valor (CLP)</b>", s_center),
+    period = None
+    if filters["date_from"] or filters["date_to"]:
+        period = f"{filters['date_from'] or '—'} al {filters['date_to'] or '—'}"
+    rows = [
+        {"token": t.token, "subject": t.subject, "category": t.category,
+         "status": t.status.name if t.status else "", "value": t.assigned_value}
+        for t in tickets
     ]
-    data = [header]
-    total = 0
-    cat_labels = {"software": "Software", "hardware": "Hardware", "email": "Email"}
-
-    for t in tickets:
-        valor = t.assigned_value
-        if valor is not None:
-            total += valor
-            valor_str = f"$ {int(valor):,}".replace(",", ".")
-        else:
-            valor_str = "—"
-        data.append([
-            Paragraph(f'<font color="#4F46E5"><b>{t.token}</b></font>', s_center),
-            Paragraph(t.subject, styles["Normal"]),
-            Paragraph(cat_labels.get(t.category, t.category), s_center),
-            Paragraph(t.status.name if t.status else "—", s_center),
-            Paragraph(f"<b>{valor_str}</b>", s_right),
-        ])
-
-    table = Table(data, colWidths=col_widths, repeatRows=1)
-    table.setStyle(TableStyle([
-        ("BACKGROUND",    (0, 0), (-1, 0), brand),
-        ("TEXTCOLOR",     (0, 0), (-1, 0), colors.white),
-        ("FONTNAME",      (0, 0), (-1, 0), "Helvetica-Bold"),
-        ("FONTSIZE",      (0, 0), (-1, 0), 9),
-        ("ROWBACKGROUNDS",(0, 1), (-1, -1), [colors.white, light]),
-        ("GRID",          (0, 0), (-1, -1), 0.5, border),
-        ("VALIGN",        (0, 0), (-1, -1), "MIDDLE"),
-        ("TOPPADDING",    (0, 0), (-1, -1), 6),
-        ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
-        ("LEFTPADDING",   (0, 0), (-1, -1), 8),
-        ("RIGHTPADDING",  (0, 0), (-1, -1), 8),
-        ("FONTSIZE",      (0, 1), (-1, -1), 8),
-    ]))
-    story.append(table)
-    story.append(Spacer(1, 0.6*cm))
-    story.append(HRFlowable(width="100%", thickness=0.5, color=border))
-    story.append(Spacer(1, 0.3*cm))
-
-    total_fmt = f"$ {int(total):,}".replace(",", ".")
-    story.append(Paragraph(f"Total de tickets: {tickets.count()}", s_meta))
-    story.append(Spacer(1, 0.2*cm))
-    story.append(Paragraph("TOTAL A COBRAR", ParagraphStyle("tl", fontSize=12, textColor=dark,
-                                                             fontName="Helvetica-Bold", alignment=TA_RIGHT)))
-    story.append(Paragraph(total_fmt, ParagraphStyle("tv", fontSize=14, textColor=brand,
-                                                      fontName="Helvetica-Bold", alignment=TA_RIGHT)))
-    story.append(Spacer(1, 0.6*cm))
-    story.append(HRFlowable(width="100%", thickness=0.5, color=border))
-    story.append(Spacer(1, 0.3*cm))
-    story.append(Paragraph(
-        "Este documento es un detalle interno de servicios prestados. "
-        "Perseus Technology — soporte@perseustechnology.dev", s_meta
-    ))
-
-    doc.build(story)
-    buffer.seek(0)
-
-    fecha_file = now.strftime("%Y%m%d")
-    filename = f"cobro_{filename_slug}_{fecha_file}.pdf"
+    now = timezone.localtime(timezone.now())
+    buffer = build_billing_pdf(company_name, rows, now, period=period)
     response = HttpResponse(buffer.read(), content_type="application/pdf")
-    response["Content-Disposition"] = f'attachment; filename="{filename}"'
+    response["Content-Disposition"] = f'attachment; filename="cobro_{filename_slug or "cobro"}_{now:%Y%m%d}.pdf"'
     return response
 
 
@@ -1105,16 +1049,19 @@ def inventory_list(request):
 @login_required
 def inventory_detail(request, pk):
     from .models import Equipment
-    equipment = get_object_or_404(Equipment, pk=pk)
-    # Tickets relacionados al usuario asignado en la misma empresa
-    related_tickets = []
-    if equipment.assigned_to:
-        related_tickets = Ticket.objects.filter(
-            company=equipment.company,
-            company_user=equipment.assigned_to
-        ).order_by("-created_at")[:5]
-
-    context = {"equipment": equipment, "related_tickets": related_tickets}
+    equipment = get_object_or_404(Equipment.objects.select_related("company", "assigned_to"), pk=pk)
+    since = timezone.now() - timedelta(days=EQUIPMENT_PATTERN_DAYS)
+    equipment_tickets = equipment.tickets.select_related("status").order_by("-created_at")
+    recent = equipment_tickets.filter(created_at__gte=since).count()
+    context = {
+        "equipment": equipment,
+        "equipment_tickets": equipment_tickets[:20],
+        "equipment_tickets_total": equipment_tickets.count(),
+        "recent_count": recent,
+        "pattern": recent >= EQUIPMENT_PATTERN_COUNT,
+        "pattern_days": EQUIPMENT_PATTERN_DAYS,
+        "billed_total": equipment_tickets.aggregate(s=Sum("assigned_value"))["s"],
+    }
     return render(request, "tickets/inventory_detail.html", context)
 
 

@@ -45,7 +45,7 @@
       </p>
 
       <!-- Propiedades -->
-      <div class="mt-1 grid grid-cols-1 gap-3 sm:grid-cols-2 2xl:grid-cols-4">
+      <div class="mt-1 grid grid-cols-1 gap-3 sm:grid-cols-2 2xl:grid-cols-3">
         <form method="post" class="flex flex-col gap-1">
           {% csrf_token %}
           <input type="hidden" name="action" value="update_status" />
@@ -94,6 +94,11 @@
               <button type="submit" class="btn-secondary btn-sm">Guardar</button>
             </div>
           </form>
+          {% if ticket.cobro %}
+          <a href="{% url 'cobro_detail' ticket.cobro.pk %}" class="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700 hover:text-emerald-900">
+            {% icon "receipt" "w-3.5 h-3.5" %} En el cobro {{ ticket.cobro.number }} · {{ ticket.cobro.get_status_display|lower }}
+          </a>
+          {% else %}
           <form method="post">
             {% csrf_token %}
             <input type="hidden" name="action" value="toggle_billed" />
@@ -101,9 +106,43 @@
               {% if ticket.is_billed %}{% icon "check-circle" "w-3.5 h-3.5" %} Facturado · desmarcar{% else %}{% icon "receipt" "w-3.5 h-3.5" %} Marcar como facturado{% endif %}
             </button>
           </form>
+          {% endif %}
         </div>
+
+        <form method="post" class="flex flex-col gap-1">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="update_equipment" />
+          <label for="prop-equipment" class="text-xs font-medium text-slate-600">Equipo</label>
+          <div class="flex gap-1.5">
+            <select id="prop-equipment" name="equipment_id" class="field min-h-[36px] py-1">
+              <option value="">Sin equipo asociado</option>
+              {% for eq in equipment_choices %}
+              <option value="{{ eq.pk }}" {% if ticket.equipment_id == eq.pk %}selected{% endif %}>{{ eq.brand }} {{ eq.model }} · {{ eq.serial_number }}{% if eq.assigned_to %} · {{ eq.assigned_to.name }}{% endif %}</option>
+              {% endfor %}
+            </select>
+            <button type="submit" class="btn-secondary btn-sm">Guardar</button>
+          </div>
+          {% if ticket.equipment %}<a href="{% url 'inventory_detail' ticket.equipment_id %}" class="text-xs font-semibold text-brand-700 hover:text-brand-900">Ver ficha e historial del equipo</a>{% elif not equipment_choices %}<span class="text-xs text-slate-600">{{ ticket.company.name }} no tiene equipos en el inventario.</span>{% endif %}
+        </form>
+
+        {% if ticket.csat_rating %}
+        <div class="flex flex-col gap-1">
+          <span class="text-xs font-medium text-slate-600">¿Quedó solucionado?</span>
+          <span class="flex min-h-[36px] items-center gap-2 rounded-lg px-3 text-[13px] font-semibold {% if ticket.csat_rating == 'yes' %}bg-emerald-50 text-emerald-700{% else %}bg-red-50 text-red-700{% endif %}">
+            {% if ticket.csat_rating == 'yes' %}{% icon "check-circle" "w-4 h-4" %}{% else %}{% icon "alert" "w-4 h-4" %}{% endif %} {{ ticket.get_csat_rating_display }}
+          </span>
+          <span class="text-xs text-slate-600">Respondió el {{ ticket.csat_at|date:"d/m H:i" }}</span>
+        </div>
+        {% endif %}
       </div>
     </div>
+
+    {% if equipment_insight %}
+    <div role="note" class="mx-4 mt-4 flex items-start gap-2.5 rounded-xl bg-brand-50 px-4 py-3 text-[13px] leading-relaxed text-brand-900 lg:mx-7">
+      {% icon "lightbulb" "mt-0.5 w-4 h-4 flex-shrink-0" %}
+      <span><strong>Patrón detectado:</strong> este equipo tiene {{ equipment_insight.count }} tickets en los últimos {{ equipment_insight.days }} días. Puede convenir evaluar su reemplazo. <a href="{{ equipment_insight.url }}" class="font-semibold underline hover:no-underline">Ver historial del equipo</a></span>
+    </div>
+    {% endif %}
 
     <!-- Descripción -->
     <div class="border-b border-slate-100 px-4 py-5 lg:px-7">

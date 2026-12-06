@@ -48,9 +48,10 @@ class TicketPublicForm(forms.ModelForm):
         # prioridad ahora la sugiere el impacto y la confirma soporte.
         fields = [
             "requester_name", "requester_email",
-            "category", "impact_work", "impact_scope", "subject", "description",
+            "category", "impact_work", "impact_scope", "subject", "description", "equipment",
         ]
         widgets = {
+            "equipment": forms.Select(attrs={"class": SELECT_CLASS}),
             "impact_work": forms.RadioSelect,
             "impact_scope": forms.RadioSelect,
             "requester_name": forms.TextInput(attrs={
@@ -81,6 +82,7 @@ class TicketPublicForm(forms.ModelForm):
             "impact_scope": "¿A quién afecta?",
             "subject": "Asunto",
             "description": "Descripción del problema",
+            "equipment": "Equipo afectado",
         }
 
     def __init__(self, company=None, portal_user=None, *args, **kwargs):
@@ -97,6 +99,28 @@ class TicketPublicForm(forms.ModelForm):
             # Con sesión, nombre y email salen de la cuenta (no se pueden suplantar).
             self.fields["requester_name"].required = False
             self.fields["requester_email"].required = False
+
+        # Equipo afectado: solo con sesión (sin sesión mostraría el inventario a
+        # cualquiera). Jefatura elige entre los de la empresa; el resto, los suyos.
+        from .models import Equipment
+        equipment = self.fields["equipment"]
+        equipment.required = False
+        equipment.empty_label = "No aplica / no sé"
+        if portal_user:
+            qs = Equipment.objects.filter(company=portal_user.company).exclude(status="retired")
+            if not portal_user.is_manager:
+                qs = qs.filter(assigned_to=portal_user)
+            equipment.queryset = qs.select_related("assigned_to")
+            equipment.label_from_instance = lambda e: (
+                f"{e.brand} {e.model} · {e.serial_number}"
+                + (f" · {e.assigned_to.name}" if portal_user.is_manager and e.assigned_to else "")
+            )
+        else:
+            equipment.queryset = Equipment.objects.none()
+
+    @property
+    def show_equipment(self):
+        return self.fields["equipment"].queryset.exists()
 
     def clean(self):
         cleaned = super().clean()

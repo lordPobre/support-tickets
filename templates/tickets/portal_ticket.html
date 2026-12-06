@@ -37,6 +37,34 @@
     {% endfor %}
     {% endif %}
 
+    {% if asks_csat %}
+    <section aria-labelledby="csat-title" class="rounded-2xl border-2 {% if csat_hint %}border-brand-500{% else %}border-emerald-200{% endif %} bg-white p-5 shadow-sm">
+      <h2 id="csat-title" class="text-base font-bold text-slate-900">¿Quedó solucionado?</h2>
+      <p class="mt-1 text-sm text-slate-600">Soporte marcó este ticket como resuelto. Tu respuesta nos ayuda a cerrarlo o a seguir trabajando.</p>
+      <div class="mt-4 flex flex-wrap items-start gap-3">
+        <form method="post">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="csat" />
+          <input type="hidden" name="answer" value="yes" />
+          <button type="submit" class="btn-primary min-h-[44px]">Sí, quedó solucionado</button>
+        </form>
+        <details class="group flex-1 min-w-[240px]">
+          <summary class="btn-secondary min-h-[44px] w-fit list-none cursor-pointer">No, sigue el problema</summary>
+          <form method="post" class="mt-3 flex flex-col gap-2">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="csat" />
+            <input type="hidden" name="answer" value="no" />
+            <label for="csat-comment" class="label">¿Qué sigue pasando? <span class="font-normal text-slate-600">(opcional)</span></label>
+            <textarea id="csat-comment" name="comment" rows="3" class="field resize-y" placeholder="Cuéntanos qué sigue fallando"></textarea>
+            <button type="submit" class="btn-secondary w-fit">Reabrir el ticket</button>
+          </form>
+        </details>
+      </div>
+    </section>
+    {% elif ticket.csat_rating == "yes" %}
+    <p role="status" class="rounded-xl border border-emerald-200 bg-emerald-50 px-5 py-3 text-sm font-medium text-emerald-800">Confirmaste que quedó solucionado. ¡Gracias!</p>
+    {% endif %}
+
     <div class="bg-white rounded-2xl border border-slate-100 shadow-sm p-6">
       <div class="flex flex-wrap items-center gap-2 mb-4">
         <code class="font-mono font-bold text-indigo-600 bg-indigo-50 px-3 py-1 rounded-lg text-sm tracking-wider">
@@ -142,7 +170,7 @@
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/>
         </svg>
       </div>
-      <p class="text-slate-600 font-medium">Este ticket está cerrado.</p>
+      <p class="text-slate-600 font-medium">{% if asks_csat %}Este ticket está resuelto. Si algo sigue fallando, respóndelo arriba con «No, sigue el problema».{% else %}Este ticket está cerrado.{% endif %}</p>
       <a href="{% url 'portal_home' company.slug %}"
          class="inline-block mt-3 text-indigo-600 text-sm hover:underline font-medium">
         ¿Tienes otro problema? Crea un nuevo ticket →

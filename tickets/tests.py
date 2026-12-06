@@ -594,3 +594,395 @@ class AccionesMasivasTests(Fase2Base):
         self.assertEqual(self.client.post(reverse("ticket_bulk"), {}).status_code, 302)
         self.client.force_login(self.staff)
         self.assertEqual(self.client.get(reverse("ticket_bulk")).status_code, 405)
+
+
+# ─────────────────────────────────────────────────────────────
+#  FASE 4A: cobros, equipos, encuesta, automatizaciones, tablero
+# ─────────────────────────────────────────────────────────────
+
+from decimal import Decimal  # noqa: E402
+
+from django.core.management import call_command  # noqa: E402
+
+from .models import AppSettings, Cobro, Equipment  # noqa: E402
+from .services import run_automations  # noqa: E402
+
+
+class Fase4Base(Fase2Base):
+    def setUp(self):
+        super().setUp()
+        self.waiting = TicketStatus.objects.create(name="Esperando Cliente", slug="waiting-client", order=3)
+        self.cerrado = TicketStatus.objects.create(name="Cerrado", slug="closed", order=5,
+                                                   is_closed_state=True, notify_client=False)
+        mail.outbox = []
+
+    def make_ticket(self, subject="T", company=None, status=None, value=None, **extra):
+        t = Ticket.objects.create(
+            company=company or self.company, subject=subject, description="d", requester_name="Ana",
+            requester_email="ana@vc.cl", status=status or self.open, assigned_value=value, **extra,
+        )
+        if (status or self.open).is_closed_state:
+            Ticket.objects.filter(pk=t.pk).update(closed_at=timezone.now())
+            t.refresh_from_db()
+        return t
+
+
+class CobrosTests(Fase4Base):
+    def setUp(self):
+        super().setUp()
+        self.client.force_login(self.staff)
+        self.a = self.make_ticket("A", status=self.closed, value=Decimal("30000"))
+        self.b = self.make_ticket("B", status=self.closed, value=Decimal("15000"))
+        self.sin_valor = self.make_ticket("Sin valor", status=self.closed)
+
+    def emit(self, *tickets, company=None):
+        return self.client.post(reverse("cobro_new"), {
+            "company": str((company or self.company).pk), "period": "all",
+            "tickets": [str(t.pk) for t in tickets],
+        })
+
+    def test_emitir_cobro(self):
+        r = self.emit(self.a, self.b)
+        cobro = Cobro.objects.get()
+        self.assertRedirects(r, reverse("cobro_detail", args=[cobro.pk]))
+        self.assertEqual(cobro.number, f"COB-{timezone.localdate().year}-001")
+        self.assertEqual(cobro.total, Decimal("45000"))
+        self.assertEqual(cobro.items.count(), 2)
+        self.a.refresh_from_db()
+        self.assertTrue(self.a.is_billed)
+        self.assertEqual(self.a.cobro, cobro)
+        self.assertTrue(TicketEvent.objects.filter(ticket=self.a, message__contains=cobro.number).exists())
+
+    def test_numero_correlativo(self):
+        self.emit(self.a)
+        self.emit(self.b)
+        self.assertEqual(sorted(Cobro.objects.values_list("number", flat=True)),
+                         [f"COB-{timezone.localdate().year}-001", f"COB-{timezone.localdate().year}-002"])
+
+    def test_un_ticket_no_entra_en_dos_cobros(self):
+        self.emit(self.a)
+        r = self.emit(self.a, self.b)
+        self.assertEqual(Cobro.objects.count(), 1)
+        self.assertContains(self.client.get(r.url) if r.status_code == 302 else r, "ya no se pueden cobrar", status_code=200)
+
+    def test_sin_valor_no_entra(self):
+        self.emit(self.sin_valor)
+        self.assertFalse(Cobro.objects.exists())
+
+    def test_ticket_de_otra_empresa_no_entra(self):
+        otro = self.make_ticket("Otra", company=self.other_company, status=self.closed, value=Decimal("1000"))
+        self.emit(self.a, otro)
+        self.assertFalse(Cobro.objects.exists())
+
+    def test_el_cobro_no_cambia_si_cambia_el_ticket(self):
+        self.emit(self.a)
+        Ticket.objects.filter(pk=self.a.pk).update(assigned_value=Decimal("99999"))
+        self.assertEqual(Cobro.objects.get().items.get().value, Decimal("30000"))
+
+    def test_anular_libera_los_tickets_y_no_reusa_el_numero(self):
+        self.emit(self.a)
+        cobro = Cobro.objects.get()
+        self.client.post(reverse("cobro_action", args=[cobro.pk]), {"action": "void"})
+        cobro.refresh_from_db()
+        self.a.refresh_from_db()
+        self.assertEqual(cobro.status, Cobro.STATUS_VOID)
+        self.assertFalse(self.a.is_billed)
+        self.assertIsNone(self.a.cobro)
+        self.emit(self.a)
+        self.assertTrue(Cobro.objects.filter(number__endswith="-002").exists())
+
+    def test_pagar_y_anulado_no_se_paga(self):
+        self.emit(self.a)
+        cobro = Cobro.objects.get()
+        self.client.post(reverse("cobro_action", args=[cobro.pk]), {"action": "pay"})
+        cobro.refresh_from_db()
+        self.assertEqual(cobro.status, Cobro.STATUS_PAID)
+        self.assertIsNotNone(cobro.paid_at)
+        self.client.post(reverse("cobro_action", args=[cobro.pk]), {"action": "void"})
+        self.client.post(reverse("cobro_action", args=[cobro.pk]), {"action": "pay"})
+        cobro.refresh_from_db()
+        self.assertEqual(cobro.status, Cobro.STATUS_VOID)
+
+    def test_pdf_y_vista_previa(self):
+        self.emit(self.a)
+        cobro = Cobro.objects.get()
+        pdf = self.client.get(reverse("cobro_pdf", args=[cobro.pk]))
+        self.assertEqual(pdf["Content-Type"], "application/pdf")
+        self.assertTrue(pdf.content.startswith(b"%PDF"))
+        self.assertIn(cobro.number, pdf["Content-Disposition"])
+        preview = self.client.post(reverse("cobro_preview_pdf"), {
+            "company": str(self.company.pk), "period": "all", "tickets": [str(self.b.pk)]})
+        self.assertTrue(preview.content.startswith(b"%PDF"))
+        self.assertEqual(Cobro.objects.count(), 1)  # la vista previa no emite
+
+    def test_pantallas(self):
+        self.emit(self.a)
+        r = self.client.get(reverse("cobro_new"), {"company": self.company.pk})
+        self.assertContains(r, "Sin valor")
+        self.assertContains(r, "Asignar valor")
+        self.assertEqual(r.context["selected_count"], 1)  # solo B queda por cobrar con valor
+        r = self.client.get(reverse("cobros_list"), {"estado": "pending"})
+        self.assertContains(r, Cobro.objects.get().number)
+        self.assertEqual(self.client.get(reverse("cobro_detail", args=[Cobro.objects.get().pk])).status_code, 200)
+
+    def test_facturado_manual_no_toca_tickets_de_un_cobro(self):
+        self.emit(self.a)
+        self.client.post(reverse("ticket_detail", args=[self.a.token]), {"action": "toggle_billed"})
+        self.client.post(reverse("ticket_bulk"), {"tokens": [self.a.token], "bulk_action": "unbilled"})
+        self.a.refresh_from_db()
+        self.assertTrue(self.a.is_billed)
+
+    def test_requiere_login(self):
+        self.client.logout()
+        for name in ("cobros_list", "cobro_new"):
+            self.assertEqual(self.client.get(reverse(name)).status_code, 302)
+
+
+class EquipoTests(Fase4Base):
+    def setUp(self):
+        super().setUp()
+        self.client.force_login(self.staff)
+        self.nb = Equipment.objects.create(company=self.company, assigned_to=self.ana, device_type="laptop",
+                                           brand="HP", model="ProBook", serial_number="SN1", year=2021)
+        self.server = Equipment.objects.create(company=self.company, device_type="server",
+                                               brand="Dell", model="T150", serial_number="SN2", year=2023)
+        self.ajeno = Equipment.objects.create(company=self.other_company, device_type="laptop",
+                                              brand="X", model="Y", serial_number="SN3", year=2020)
+
+    def test_asociar_equipo_desde_el_detalle(self):
+        url = reverse("ticket_detail", args=[self.t_ana.token])
+        self.client.post(url, {"action": "update_equipment", "equipment_id": str(self.nb.pk)})
+        self.t_ana.refresh_from_db()
+        self.assertEqual(self.t_ana.equipment, self.nb)
+        self.client.post(url, {"action": "update_equipment", "equipment_id": str(self.ajeno.pk)})
+        self.t_ana.refresh_from_db()
+        self.assertEqual(self.t_ana.equipment, self.nb)  # el de otra empresa se rechaza
+        self.client.post(url, {"action": "update_equipment", "equipment_id": ""})
+        self.t_ana.refresh_from_db()
+        self.assertIsNone(self.t_ana.equipment)
+
+    def test_patron_con_tres_tickets_en_60_dias(self):
+        for i in range(3):
+            self.make_ticket(f"Falla {i}", equipment=self.nb)
+        t = Ticket.objects.filter(equipment=self.nb).first()
+        r = self.client.get(reverse("ticket_detail", args=[t.token]))
+        self.assertEqual(r.context["equipment_insight"]["count"], 3)
+        r = self.client.get(reverse("inventory_detail", args=[self.nb.pk]))
+        self.assertTrue(r.context["pattern"])
+        self.assertContains(r, "Falla 0")
+
+    def test_portal_ofrece_equipos_segun_el_rol(self):
+        form_cls = __import__("tickets.forms", fromlist=["x"]).TicketPublicForm
+        self.assertEqual(list(form_cls(company=self.company, portal_user=self.ana).fields["equipment"].queryset), [self.nb])
+        self.assertEqual(set(form_cls(company=self.company, portal_user=self.jefe).fields["equipment"].queryset),
+                         {self.nb, self.server})
+        self.assertFalse(form_cls(company=self.company).show_equipment)
+
+    def test_portal_guarda_el_equipo(self):
+        self.portal_login("ana@vc.cl", "clave-ana")
+        self.client.post(reverse("portal_home", args=[self.company.slug]), {
+            "action": "create", "category": "hardware", "impact_work": "no", "impact_scope": "me",
+            "subject": "No enciende", "description": "d", "equipment": str(self.nb.pk),
+        })
+        self.assertEqual(Ticket.objects.get(subject="No enciende").equipment, self.nb)
+
+
+class CsatTests(Fase4Base):
+    def setUp(self):
+        super().setUp()
+        self.portal_url = reverse("portal_ticket", args=[self.company.slug, self.t_ana.token])
+
+    def resolve(self):
+        self.client.force_login(self.staff)
+        self.client.post(reverse("ticket_detail", args=[self.t_ana.token]),
+                         {"action": "update_status", "status_id": str(self.closed.pk)})
+        self.client.logout()
+        self.t_ana.refresh_from_db()
+
+    def test_email_de_resuelto_pregunta(self):
+        self.resolve()
+        self.assertIn("¿Quedó solucionado?", mail.outbox[-1].body)
+        self.assertIn("solucionado=si", mail.outbox[-1].body)
+        self.assertContains(self.client.get(self.portal_url), "Sí, quedó solucionado")
+
+    def test_si_cierra_el_ticket(self):
+        self.resolve()
+        self.client.post(self.portal_url, {"action": "csat", "answer": "yes"})
+        self.t_ana.refresh_from_db()
+        self.assertEqual(self.t_ana.csat_rating, "yes")
+        self.assertEqual(self.t_ana.status, self.cerrado)
+        r = self.client.post(self.portal_url, {"action": "csat", "answer": "no"}, follow=True)
+        self.assertContains(r, "ya no está esperando")  # no se responde dos veces
+
+    def test_no_reabre_guarda_comentario_y_avisa(self):
+        self.resolve()
+        mail.outbox = []
+        self.client.post(self.portal_url, {"action": "csat", "answer": "no", "comment": "Sigue sin imprimir"})
+        self.t_ana.refresh_from_db()
+        self.assertEqual(self.t_ana.status, self.open)
+        self.assertIsNone(self.t_ana.closed_at)
+        self.assertTrue(TicketComment.objects.filter(ticket=self.t_ana, message="Sigue sin imprimir").exists())
+        self.assertIn("No quedó solucionado", mail.outbox[0].subject)
+        self.resolve()  # al resolverse de nuevo se vuelve a preguntar
+        self.assertEqual(self.t_ana.csat_rating, "")
+        self.assertTrue(self.t_ana.asks_csat())
+
+    def test_desactivada(self):
+        AppSettings.objects.update_or_create(pk=1, defaults={"csat_enabled": False})
+        self.resolve()
+        self.assertNotIn("¿Quedó solucionado?", mail.outbox[-1].body)
+        self.client.post(self.portal_url, {"action": "csat", "answer": "yes"})
+        self.t_ana.refresh_from_db()
+        self.assertEqual(self.t_ana.csat_rating, "")
+
+
+class RespuestaDelClienteTests(Fase4Base):
+    def reply(self, ticket):
+        self.client.post(reverse("portal_ticket", args=[self.company.slug, ticket.token]), {"message": "Hola"})
+        ticket.refresh_from_db()
+
+    def test_esperando_pasa_a_en_progreso(self):
+        t = self.make_ticket(status=self.waiting)
+        self.reply(t)
+        self.assertEqual(t.status, self.progress)
+
+    def test_resuelto_se_reabre(self):
+        t = self.make_ticket(status=self.closed)
+        self.reply(t)
+        self.assertEqual(t.status, self.open)
+
+    def test_cerrado_no_se_reabre(self):
+        t = self.make_ticket(status=self.cerrado)
+        self.reply(t)
+        self.assertEqual(t.status, self.cerrado)
+        self.assertEqual(len(mail.outbox), 1)  # soporte igual recibe el aviso
+
+
+class AutomatizacionesTests(Fase4Base):
+    def test_cierra_resueltos_viejos(self):
+        viejo = self.make_ticket("Viejo", status=self.closed)
+        nuevo = self.make_ticket("Nuevo", status=self.closed)
+        Ticket.objects.filter(pk=viejo.pk).update(status_changed_at=timezone.now() - timedelta(days=6))
+        Ticket.objects.filter(pk=nuevo.pk).update(status_changed_at=timezone.now() - timedelta(days=2))
+        summary = run_automations(force=True)
+        self.assertEqual(summary["closed"], 1)
+        viejo.refresh_from_db(); nuevo.refresh_from_db()
+        self.assertEqual(viejo.status, self.cerrado)
+        self.assertEqual(nuevo.status, self.closed)
+
+    def test_corre_como_maximo_una_vez_por_hora(self):
+        self.assertIsNotNone(run_automations())
+        self.assertIsNone(run_automations())
+        self.assertIsNotNone(run_automations(now=timezone.now() + timedelta(hours=2)))
+
+    def test_aviso_de_sla_una_sola_vez(self):
+        t = self.make_ticket("Urgente", priority=self.critical)
+        Ticket.objects.filter(pk=t.pk).update(sla_due_at=timezone.now() - timedelta(minutes=10))
+        run_automations(force=True)
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertIn("Fuera de SLA", mail.outbox[0].subject)
+        run_automations(force=True)
+        self.assertEqual(len(mail.outbox), 1)
+
+    def test_recordatorio_al_cliente(self):
+        AppSettings.objects.update_or_create(pk=1, defaults={"reminder_enabled": True, "reminder_days": 3})
+        t = self.make_ticket("Esperando", status=self.waiting)
+        Ticket.objects.filter(pk=t.pk).update(status_changed_at=timezone.now() - timedelta(days=4))
+        run_automations(force=True)
+        self.assertEqual([m.to for m in mail.outbox], [["ana@vc.cl"]])
+        run_automations(force=True)
+        self.assertEqual(len(mail.outbox), 1)
+
+    def test_comando(self):
+        viejo = self.make_ticket("Viejo", status=self.closed)
+        Ticket.objects.filter(pk=viejo.pk).update(status_changed_at=timezone.now() - timedelta(days=30))
+        call_command("automatizaciones", stdout=__import__("io").StringIO())
+        viejo.refresh_from_db()
+        self.assertEqual(viejo.status, self.cerrado)
+
+
+class TableroTests(Fase4Base):
+    def setUp(self):
+        super().setUp()
+        self.client.force_login(self.staff)
+
+    def test_columnas(self):
+        self.make_ticket("Por cobrar", status=self.closed, value=Decimal("1000"))
+        r = self.client.get(reverse("ticket_board"))
+        cols = r.context["columns"]
+        self.assertEqual([c["status"].slug for c in cols[:-1]], ["open", "in-progress", "waiting-client"])
+        self.assertTrue(cols[-1]["is_resolved"])
+        self.assertEqual([t.subject for t in cols[-1]["cards"]], ["Por cobrar"])
+
+    def test_mover_por_ajax_avisa_si_corresponde(self):
+        r = self.client.post(reverse("ticket_move", args=[self.t_ana.token]), {"status_id": str(self.progress.pk)},
+                             HTTP_X_REQUESTED_WITH="XMLHttpRequest")
+        self.assertEqual(r.json()["ok"], True)
+        self.t_ana.refresh_from_db()
+        self.assertEqual(self.t_ana.status, self.progress)
+        self.assertEqual(len(mail.outbox), 1)  # "En progreso" avisa
+
+    def test_mover_sin_js_vuelve_al_tablero(self):
+        r = self.client.post(reverse("ticket_move", args=[self.t_ana.token]),
+                             {"status_id": str(self.waiting.pk), "next": "/tickets/tablero/?company=1"})
+        self.assertEqual(r["Location"], "/tickets/tablero/?company=1")
+
+
+class BusquedaRapidaTests(Fase4Base):
+    def setUp(self):
+        super().setUp()
+        self.client.force_login(self.staff)
+
+    def test_busca_tickets_empresas_y_equipos(self):
+        Equipment.objects.create(company=self.company, device_type="laptop", brand="Lenovo", model="E14",
+                                 serial_number="VC-LEN-1", year=2024)
+        types = lambda q: [r["type"] for r in self.client.get(reverse("quick_search"), {"q": q}).json()["results"]]
+        self.assertIn("Ticket", types(self.t_ana.token[:6]))
+        self.assertIn("Empresa", types("VC Ch"))
+        self.assertIn("Equipo", types("lenovo"))
+        self.assertEqual(types("a"), [])  # muy corto
+
+    def test_requiere_login(self):
+        self.client.logout()
+        self.assertEqual(self.client.get(reverse("quick_search"), {"q": "ana"}).status_code, 302)
+
+
+class ConfiguracionEmpresasTests(Fase4Base):
+    def setUp(self):
+        super().setUp()
+        self.client.force_login(self.staff)
+
+    def test_cambiar_sla_recalcula_los_abiertos(self):
+        t = self.make_ticket("Alta", priority=self.high)
+        self.client.post(reverse("app_settings"), {"section": "sla", f"sla_{self.high.pk}": "4",
+                                                   f"sla_{self.low.pk}": "72", f"sla_{self.medium.pk}": "24",
+                                                   f"sla_{self.critical.pk}": "2"})
+        t.refresh_from_db()
+        self.assertEqual(t.sla_due_at, t.created_at + timedelta(hours=4))
+
+    def test_estados_y_automatizaciones(self):
+        self.client.post(reverse("app_settings"), {"section": "states", f"notify_{self.open.pk}": "1"})
+        self.open.refresh_from_db()
+        self.assertTrue(self.open.notify_client)
+        self.client.post(reverse("app_settings"), {"section": "automations", "autoclose_enabled": "1",
+                                                   "autoclose_days": "9", "reminder_days": "abc"})
+        config = AppSettings.load()
+        self.assertEqual((config.csat_enabled, config.autoclose_days, config.reminder_days), (False, 9, 3))
+
+    def test_respuestas_guardadas(self):
+        url = reverse("app_settings")
+        self.client.post(url, {"section": "canned", "op": "create", "title": "Hola", "body": "Hola {nombre}"})
+        c = CannedResponse.objects.get(title="Hola")
+        self.client.post(url, {"section": "canned", "op": "update", "id": str(c.pk), "title": "Hola 2",
+                               "body": "x", "is_active": "1"})
+        c.refresh_from_db()
+        self.assertEqual(c.title, "Hola 2")
+        self.client.post(url, {"section": "canned", "op": ["update", "delete"], "id": str(c.pk), "title": "t", "body": "b"})
+        self.assertFalse(CannedResponse.objects.filter(pk=c.pk).exists())
+
+    def test_empresas(self):
+        r = self.client.get(reverse("company_list"), {"c": self.company.pk})
+        self.assertEqual(r.context["company"], self.company)
+        self.assertContains(r, f"/portal/{self.company.slug}/")
+        self.assertContains(r, "Jefatura")
+        self.assertEqual(r.context["detail"]["open"], 2)

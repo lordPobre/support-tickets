@@ -1,0 +1,136 @@
+{% extends "base.html" %}
+{% load ui %}
+{% block title %}Empresas — SoporteApp{% endblock %}
+
+{% block content %}
+<header class="flex flex-wrap items-center gap-3 border-b border-slate-200 bg-white px-4 py-4 lg:px-6">
+  <div class="mr-auto flex flex-col gap-0.5">
+    <h1 class="text-xl font-bold">Empresas</h1>
+    <span class="text-[13px] text-slate-600">Clientes, sus usuarios y el acceso al portal</span>
+  </div>
+  <a href="{% url 'admin:tickets_company_add' %}" class="btn-primary">{% icon "plus" %} Agregar empresa</a>
+</header>
+
+<div class="flex flex-wrap">
+  <nav aria-label="Lista de empresas" class="flex w-full flex-col border-b border-slate-200 bg-white md:w-[280px] md:border-b-0 md:border-r">
+    {% for c in companies %}
+    <a href="?c={{ c.pk }}" class="flex items-center gap-3 border-b border-slate-100 px-4 py-3.5 {% if company and c.pk == company.pk %}bg-brand-50{% else %}hover:bg-slate-50{% endif %}" {% if company and c.pk == company.pk %}aria-current="page"{% endif %}>
+      <span class="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-lg bg-slate-900 text-xs font-bold text-white">{{ c.name|slice:":2"|upper }}</span>
+      <span class="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span class="truncate text-sm font-semibold">{{ c.name }}</span>
+        <span class="text-xs text-slate-600">{{ c.users_count }} usuario{{ c.users_count|pluralize }} · {{ c.open_count }} abierto{{ c.open_count|pluralize }}{% if not c.is_active %} · inactiva{% endif %}</span>
+      </span>
+    </a>
+    {% empty %}
+    <p class="px-4 py-8 text-center text-sm text-slate-600">Todavía no hay empresas.</p>
+    {% endfor %}
+  </nav>
+
+  {% if company %}
+  <section aria-label="Detalle de {{ company.name }}" class="flex min-w-0 flex-1 flex-col gap-4 px-4 py-5 lg:px-6">
+    <div class="card flex flex-wrap items-center gap-4 px-5 py-4">
+      {% if company.logo %}
+      <img src="{{ company.logo.url }}" alt="" class="h-14 w-14 rounded-xl border border-slate-200 object-contain" />
+      {% else %}
+      <span class="flex h-14 w-14 items-center justify-center rounded-xl bg-slate-900 text-lg font-bold text-white">{{ company.name|slice:":2"|upper }}</span>
+      {% endif %}
+      <div class="flex min-w-0 flex-[1_1_240px] flex-col gap-1">
+        <div class="flex flex-wrap items-center gap-2.5">
+          <h2 class="text-xl font-bold">{{ company.name }}</h2>
+          {% if company.is_active %}<span class="chip bg-emerald-50 text-emerald-800">Activa</span>{% else %}<span class="chip bg-slate-100 text-slate-700">Inactiva</span>{% endif %}
+        </div>
+        <span class="text-[13px] text-slate-600">{{ company.contact_email }}{% if company.phone %} · {{ company.phone }}{% endif %}</span>
+      </div>
+      <a href="{% url 'admin:tickets_company_change' company.pk %}" class="btn-secondary">{% icon "pencil" "w-4 h-4" %} Editar</a>
+    </div>
+
+    <div class="flex flex-wrap items-center gap-3 rounded-xl bg-brand-50 px-4 py-3.5">
+      <span class="text-brand-800">{% icon "link" "w-5 h-5" %}</span>
+      <span class="flex min-w-0 flex-[1_1_240px] flex-col gap-0.5">
+        <span class="text-xs font-semibold text-brand-800">Enlace del portal</span>
+        <span class="truncate font-mono text-[13px] text-brand-950" id="portal-url">{{ detail.portal_url }}</span>
+      </span>
+      <button type="button" class="btn-primary btn-sm" id="copy-portal" data-url="{{ detail.portal_url }}">{% icon "copy" "w-4 h-4" %} <span>Copiar enlace</span></button>
+      <a href="{{ detail.portal_url }}" target="_blank" rel="noopener" class="btn-ghost btn-sm text-brand-800">{% icon "external" "w-4 h-4" %} Abrir</a>
+    </div>
+
+    <div class="grid grid-cols-2 gap-3 lg:grid-cols-5">
+      <a href="{% url 'ticket_list' %}?view=open&company={{ company.pk }}" class="card flex flex-col gap-1 px-4 py-3.5 hover:border-brand-300">
+        <span class="text-xs text-slate-600">Abiertos</span><span class="text-2xl font-bold tabular-nums">{{ detail.open }}</span>
+      </a>
+      <a href="{% url 'ticket_list' %}?sla=late&company={{ company.pk }}" class="card flex flex-col gap-1 px-4 py-3.5 hover:border-brand-300">
+        <span class="text-xs text-slate-600">Fuera de SLA</span><span class="text-2xl font-bold tabular-nums {% if detail.late %}text-red-700{% endif %}">{{ detail.late }}</span>
+      </a>
+      <a href="{% url 'cobro_new' %}?company={{ company.pk }}" class="card flex flex-col gap-1 px-4 py-3.5 hover:border-brand-300">
+        <span class="text-xs text-slate-600">Por cobrar</span><span class="text-2xl font-bold tabular-nums text-emerald-700">{{ detail.billable|clp }}</span>
+      </a>
+      <a href="{% url 'inventory_list' %}?company={{ company.pk }}" class="card flex flex-col gap-1 px-4 py-3.5 hover:border-brand-300">
+        <span class="text-xs text-slate-600">Equipos</span><span class="text-2xl font-bold tabular-nums">{{ detail.equipment }}</span>
+      </a>
+      <div class="card col-span-2 flex flex-col gap-1 px-4 py-3.5 lg:col-span-1">
+        <span class="text-xs text-slate-600">Quedó solucionado · 90 días</span>
+        {% if detail.csat_pct is not None %}
+        <span class="text-2xl font-bold tabular-nums">{{ detail.csat_pct }}%</span>
+        <span class="text-xs text-slate-600">{{ detail.csat_count }} respuesta{{ detail.csat_count|pluralize }}</span>
+        {% else %}
+        <span class="text-2xl font-bold text-slate-500">—</span>
+        <span class="text-xs text-slate-600">Sin respuestas aún</span>
+        {% endif %}
+      </div>
+    </div>
+
+    <div class="card relative overflow-x-auto">
+      <div class="card-header flex-wrap">
+        <h3 class="card-title">Usuarios del portal</h3>
+        <span class="text-xs text-slate-600">La jefatura ve todos los tickets de la empresa y el inventario</span>
+        <a href="{% url 'admin:tickets_companyuser_add' %}?company={{ company.pk }}" class="btn-secondary btn-sm ml-auto">{% icon "plus" "w-4 h-4" %} Agregar usuario</a>
+      </div>
+      <table class="table min-w-[640px]">
+        <thead><tr><th>Nombre</th><th>Cargo</th><th>Rol</th><th>Acceso al portal</th><th class="text-right"><span class="sr-only">Acción</span></th></tr></thead>
+        <tbody>
+          {% for u in detail.users %}
+          <tr class="{% if not u.is_active %}text-slate-500{% endif %}">
+            <td>
+              <span class="flex flex-col gap-0.5">
+                <span class="font-semibold">{{ u.name }}</span>
+                <span class="text-xs text-slate-600">{{ u.email }}</span>
+              </span>
+            </td>
+            <td class="text-slate-700">{{ u.position|default:"—" }}</td>
+            <td>{% if u.is_manager %}<span class="chip bg-violet-50 text-violet-800">Jefatura</span>{% else %}<span class="chip bg-slate-100 text-slate-700">Usuario</span>{% endif %}</td>
+            <td>
+              {% if not u.is_active %}<span class="inline-flex items-center gap-1.5 text-xs text-slate-600"><span class="chip-dot bg-slate-400"></span>Desactivado</span>
+              {% elif u.password %}<span class="inline-flex items-center gap-1.5 text-xs text-emerald-800"><span class="chip-dot bg-emerald-500"></span>Activo</span>
+              {% else %}<span class="inline-flex items-center gap-1.5 text-xs text-amber-800"><span class="chip-dot bg-amber-500"></span>Sin contraseña</span>{% endif %}
+            </td>
+            <td class="text-right"><a href="{% url 'admin:tickets_companyuser_change' u.pk %}" class="text-xs font-semibold text-brand-700 hover:text-brand-900">{% if u.password %}Editar{% else %}Definir contraseña{% endif %}</a></td>
+          </tr>
+          {% empty %}
+          <tr><td colspan="5" class="py-10 text-center text-sm text-slate-600">Esta empresa no tiene usuarios. Sin usuarios, el portal funciona solo con el código de cada ticket.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+  {% endif %}
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+document.getElementById('copy-portal')?.addEventListener('click', async function () {
+  const label = this.querySelector('span:last-child');
+  try {
+    await navigator.clipboard.writeText(this.dataset.url);
+    label.textContent = 'Copiado';
+  } catch (e) {
+    // Sin permiso de portapapeles: selecciona el texto para copiarlo a mano
+    const range = document.createRange();
+    range.selectNodeContents(document.getElementById('portal-url'));
+    const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(range);
+    label.textContent = 'Selecciónalo y copia';
+  }
+  setTimeout(() => { label.textContent = 'Copiar enlace'; }, 2500);
+});
+</script>
+{% endblock %}
