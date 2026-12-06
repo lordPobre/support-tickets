@@ -1,7 +1,6 @@
 from django.contrib import admin
 from django import forms
 from django.utils.html import format_html
-from django.db.models import Sum, Count
 from django.http import HttpResponse
 from django.utils import timezone
 from django.utils.text import slugify
@@ -18,7 +17,7 @@ def _generate_billing_pdf(tickets_qs, company_name):
     from reportlab.lib.units import cm
     from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer, HRFlowable
     from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
-    from reportlab.lib.enums import TA_CENTER, TA_RIGHT, TA_LEFT
+    from reportlab.lib.enums import TA_CENTER, TA_RIGHT
     import io
 
     buffer = io.BytesIO()
@@ -212,7 +211,8 @@ class CompanyUserForm(forms.ModelForm):
 
     class Meta:
         model = CompanyUser
-        fields = "__all__"
+        # Sin "password": el hash nunca se edita a mano, se cambia con raw_password
+        fields = ["company", "name", "email", "position", "is_active", "is_manager"]
 
     def save(self, commit=True):
         user = super().save(commit=False)
@@ -394,7 +394,7 @@ class TicketAdmin(admin.ModelAdmin):
                 '<span style="font-weight:bold;color:#059669;">${}</span>',
                 f"{int(obj.assigned_value):,}".replace(",", ".")
             )
-        return format_html('<span style="color:#9CA3AF;">Sin asignar</span>')
+        return format_html('<span style="color:#9CA3AF;">{}</span>', "Sin asignar")
 
     def save_model(self, request, obj, form, change):
         actor = request.user.get_full_name() or request.user.username

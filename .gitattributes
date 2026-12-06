@@ -1,0 +1,2 @@
+# deploy.sh corre en Linux (PythonAnywhere): siempre con saltos de línea LF
+*.sh text eol=lf

@@ -91,7 +91,7 @@ def icon(name, classes="w-4 h-4", label=""):
     return format_html(
         '<svg class="{} flex-shrink-0" {} viewBox="0 0 24 24" fill="none" stroke="currentColor" '
         'stroke-width="2" stroke-linecap="round" stroke-linejoin="round">{}</svg>',
-        classes, a11y, mark_safe(paths),
+        classes, a11y, mark_safe(paths),  # noqa: S308 (trazos fijos de ICONS, nunca datos del usuario)
     )
 
 

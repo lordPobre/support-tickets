@@ -1,0 +1,147 @@
+# Pruebas de calidad y seguridad. Corre en cada PR, en cada cambio a main y
+# los lunes (para enterarse de vulnerabilidades nuevas aunque nadie toque el código).
+# Con la protección de main, un PR no se puede unir si algún paso falla.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 12 * * 1"  # lunes 09:17 en Santiago
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  SECRET_KEY: solo-para-ci-no-sirve-en-produccion
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+  PYTHONUNBUFFERED: "1"
+
+jobs:
+  tests:
+    name: Tests (Python ${{ matrix.python }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        # 3.10 es lo mínimo de Django 5.2; 3.13 lo más nuevo de PythonAnywhere; 3.14 tu computador
+        python: ["3.10", "3.13", "3.14"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: requirements*.txt
+      - run: pip install -r requirements.txt -r requirements-dev.txt
+      - name: Revisión de Django
+        run: python manage.py check --fail-level WARNING
+      - name: Migraciones al día con los modelos
+        run: python manage.py makemigrations --check --dry-run
+      - name: Tests (lo que Django 6 eliminará cuenta como error)
+        run: python -W error::django.utils.deprecation.RemovedInDjango60Warning manage.py test --parallel auto
+
+  cobertura:
+    name: Cobertura
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: requirements*.txt
+      - run: pip install -r requirements.txt -r requirements-dev.txt
+      - run: coverage run manage.py test
+      - name: Resumen (falla si baja del mínimo de pyproject.toml)
+        run: |
+          coverage report --format=markdown >> "$GITHUB_STEP_SUMMARY"
+          coverage report
+
+  calidad:
+    name: Calidad (ruff)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - run: pip install "$(grep '^ruff==' requirements-dev.txt)"
+      - name: Errores, código inseguro y malas prácticas de Django
+        run: ruff check --output-format=github .
+
+  seguridad:
+    name: Seguridad (dependencias y configuración)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: requirements*.txt
+      - run: pip install -r requirements.txt -r requirements-dev.txt
+      - name: Dependencias con vulnerabilidades conocidas
+        run: pip-audit -r requirements.txt --progress-spinner off
+      - name: Configuración de producción (manage.py check --deploy)
+        env:
+          DEBUG: "False"
+          HTTPS_ONLY: "True"
+          ALLOWED_HOSTS: finanzas.pythonanywhere.com
+        run: |
+          SECRET_KEY="$(python -c 'import secrets; print(secrets.token_urlsafe(50))')" \
+            python manage.py check --deploy --fail-level WARNING
+
+  secretos:
+    name: Secretos (gitleaks)
+    if: github.event_name == 'pull_request' || github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_ENABLE_COMMENTS: "false"
+
+  estilos:
+    name: CSS compilado al día
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+          cache: npm
+      - run: npm ci
+      - run: npm run build:css
+      - name: static/css/app.css corresponde a las plantillas
+        run: |
+          if ! git diff --quiet -- static/css/app.css; then
+            echo "::error file=static/css/app.css::El CSS compilado no corresponde a las plantillas. Corre 'npm run build:css' y sube static/css/app.css."
+            exit 1
+          fi

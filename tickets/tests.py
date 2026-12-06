@@ -1435,3 +1435,132 @@ class CobroPdfIvaTests(Fase4Base):
         self.assertEqual(r.status_code, 400)
         self.assertContains(r, "dígito verificador", status_code=400)
         self.assertEqual(AppSettings.load().issuer_rut, "76.086.428-5")
+
+
+# ─────────────────────────────────────────────────────────────
+#  Seguridad: acceso, CSRF, cabeceras y plantillas
+# ─────────────────────────────────────────────────────────────
+
+from pathlib import Path  # noqa: E402
+
+from django.test import Client  # noqa: E402
+from django.urls import URLPattern  # noqa: E402
+from django.urls.converters import IntConverter, SlugConverter  # noqa: E402
+
+from .urls import urlpatterns as ticket_urlpatterns  # noqa: E402
+
+# Rutas del portal que se abren sin sesión, a propósito: entrar, recuperar la
+# contraseña, crear un ticket y seguirlo con su token (12 caracteres al azar).
+PORTAL_PUBLIC = {
+    "portal_home", "portal_login", "portal_logout", "portal_magic_login", "portal_password_reset",
+    "portal_set_password", "portal_ticket", "portal_ticket_pdf", "portal_ticket_image",
+}
+
+
+def _url_for(pattern, slug):
+    kwargs = {}
+    for name, converter in pattern.pattern.converters.items():
+        if isinstance(converter, IntConverter):
+            kwargs[name] = 999999
+        elif isinstance(converter, SlugConverter):
+            kwargs[name] = slug
+        else:
+            kwargs[name] = "NOEXISTE0000"
+    return reverse(pattern.name, kwargs=kwargs)
+
+
+class SeguridadTests(Fase4Base):
+    def routes(self):
+        return [p for p in ticket_urlpatterns if isinstance(p, URLPattern) and p.name]
+
+    def test_todas_las_pantallas_del_panel_exigen_sesion(self):
+        """Una vista nueva del panel sin @login_required hace fallar este test."""
+        panel = [p for p in self.routes() if not p.name.startswith("portal_")]
+        self.assertGreater(len(panel), 20)
+        for pattern in panel:
+            url = _url_for(pattern, self.company.slug)
+            for method in ("get", "post"):
+                with self.subTest(route=pattern.name, method=method):
+                    r = getattr(self.client, method)(url)
+                    self.assertEqual(r.status_code, 302, f"{url} responde {r.status_code} sin sesión")
+                    self.assertTrue(r["Location"].startswith(reverse("login")), r["Location"])
+
+    def test_portal_exige_sesion_salvo_las_rutas_publicas(self):
+        login_url = reverse("portal_login", args=[self.company.slug])
+        portal = [p for p in self.routes() if p.name.startswith("portal_")]
+        unknown = {p.name for p in portal} - PORTAL_PUBLIC - {"portal_company", "portal_cobro_pdf", "portal_inventory"}
+        # Una ruta nueva del portal se agrega a mano a una de las dos listas: obliga a decidir si es pública
+        self.assertEqual(unknown, set(), "Ruta del portal sin clasificar en SeguridadTests")
+        for pattern in portal:
+            url = _url_for(pattern, self.company.slug)
+            with self.subTest(route=pattern.name):
+                r = self.client.get(url)
+                if pattern.name in PORTAL_PUBLIC:
+                    self.assertIn(r.status_code, (200, 302, 404))
+                else:
+                    self.assertEqual(r.status_code, 302)
+                    self.assertTrue(r["Location"].startswith(login_url), r["Location"])
+
+    def test_sesion_del_portal_no_sirve_en_otra_empresa(self):
+        self.portal_login("jefe@vc.cl", "clave-jefe")
+        self.assertEqual(self.client.get(reverse("portal_company", args=["vcchile"])).status_code, 200)
+        r = self.client.get(reverse("portal_company", args=[self.other_company.slug]))
+        self.assertEqual(r.status_code, 302)
+        self.assertIn(reverse("portal_login", args=[self.other_company.slug]), r["Location"])
+        # y tampoco abre el panel interno
+        self.assertEqual(self.client.get(reverse("dashboard")).status_code, 302)
+
+    def test_formularios_exigen_token_csrf(self):
+        client = Client(enforce_csrf_checks=True)
+        client.force_login(self.staff)
+        self.assertEqual(client.post(reverse("app_settings"), {"section": "states"}).status_code, 403)
+        portal = Client(enforce_csrf_checks=True)
+        r = portal.post(reverse("portal_login", args=["vcchile"]), {"email": "ana@vc.cl", "password": "clave-ana"})
+        self.assertEqual(r.status_code, 403)
+
+    def test_cabeceras_de_seguridad(self):
+        r = self.client.get(reverse("portal_login", args=["vcchile"]))
+        self.assertEqual(r["X-Frame-Options"], "DENY")
+        self.assertEqual(r["X-Content-Type-Options"], "nosniff")
+        self.assertEqual(r["Referrer-Policy"], "same-origin")
+        self.assertEqual(r["Cross-Origin-Opener-Policy"], "same-origin")
+
+    def test_plantillas_no_desactivan_el_escape_html(self):
+        """|safe o autoescape off sobre datos del cliente abre la puerta a XSS."""
+        templates = Path(__file__).resolve().parent.parent / "templates"
+        offenders = [
+            f"{path.relative_to(templates)}:{n}"
+            for path in templates.rglob("*.html")
+            for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1)
+            if "|safe" in line.replace(" ", "") or "autoescape off" in line
+        ]
+        self.assertEqual(offenders, [])
+
+    def test_las_contrasenas_del_portal_se_guardan_con_hash(self):
+        self.assertNotIn("clave-ana", self.ana.password)
+        self.assertTrue(self.ana.password.startswith(("pbkdf2_", "argon2", "bcrypt", "scrypt")))
+
+
+class RespaldoBaseTests(TestCase):
+    def test_respalda_y_conserva_solo_los_ultimos(self):
+        import sqlite3
+        import tempfile
+
+        from django.conf import settings
+
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / "db.sqlite3"
+            with sqlite3.connect(db) as conn:
+                conn.execute("create table t (x)")
+                conn.execute("insert into t values (42)")
+            folder = Path(tmp) / "respaldos"
+            folder.mkdir()
+            for day in ("01", "02", "03"):
+                (folder / f"db-200001{day}-000000.sqlite3").write_bytes(b"viejo")
+            with mock.patch.dict(settings.DATABASES["default"], {"NAME": str(db)}):
+                call_command("respaldar_base", "--dejar", "2", stdout=io.StringIO())
+            backups = sorted(folder.glob("db-*.sqlite3"))
+            self.assertEqual(len(backups), 2)
+            self.assertEqual(backups[0].name, "db-20000103-000000.sqlite3")
+            with sqlite3.connect(backups[-1]) as conn:
+                self.assertEqual(conn.execute("select x from t").fetchone(), (42,))

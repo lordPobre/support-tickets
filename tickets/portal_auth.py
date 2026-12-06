@@ -18,7 +18,7 @@ from django.utils import timezone
 from .models import EMAIL_SIGNATURE, CompanyUser, send_notification_email
 
 LOGIN_SALT = "portal-login-link"
-PASSWORD_SALT = "portal-set-password"
+PASSWORD_SALT = "portal-set-password"  # noqa: S105 (nombre de la firma, no una contraseña)
 LOGIN_LINK_MAX_AGE = 15 * 60            # 15 minutos
 PASSWORD_LINK_MAX_AGE = 3 * 24 * 3600   # 3 días (invitaciones y recuperación)
 

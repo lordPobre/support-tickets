@@ -32,7 +32,7 @@ DEBUG = os.environ.get("DEBUG", "False") == "True"
 SECRET_KEY = os.environ.get("SECRET_KEY", "")
 if not SECRET_KEY:
     if DEBUG:
-        SECRET_KEY = "django-insecure-solo-para-desarrollo-local"
+        SECRET_KEY = "django-insecure-solo-para-desarrollo-local"  # noqa: S105 (solo con DEBUG=True)
     else:
         raise ImproperlyConfigured(
             "Falta SECRET_KEY. Defínela en el archivo .env del proyecto o en el WSGI. "
@@ -211,6 +211,14 @@ if os.environ.get("HTTPS_ONLY", "False") == "True":
     SESSION_COOKIE_SECURE = True
     CSRF_COOKIE_SECURE = True
     SECURE_SSL_REDIRECT = True
+    # HSTS: el navegador no vuelve a intentar http con este sitio durante HSTS_SECONDS.
+    # includeSubDomains solo cubre subdominios del host de la app (ej: *.finanzas.pythonanywhere.com).
+    SECURE_HSTS_SECONDS = int(os.environ.get("HSTS_SECONDS", str(365 * 24 * 3600)))
+    SECURE_HSTS_INCLUDE_SUBDOMAINS = os.environ.get("HSTS_INCLUDE_SUBDOMAINS", "True") == "True"
+
+# W021 pide registrar el dominio en la lista "preload" de los navegadores: no
+# aplica a un subdominio de pythonanywhere.com.
+SILENCED_SYSTEM_CHECKS = ["security.W021"]
 
 # ── Logging ───────────────────────────────────────────────────────────────────
 LOGGING = {
