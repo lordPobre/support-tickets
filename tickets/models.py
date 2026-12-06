@@ -143,6 +143,14 @@ class TicketPriority(models.Model):
         ordering = ["order"]
 
 
+# Slugs de los estados que usa la lógica (vienen de seed_initial_data)
+OPEN_SLUG = "open"
+IN_PROGRESS_SLUG = "in-progress"
+WAITING_SLUG = "waiting-client"
+RESOLVED_SLUG = "resolved"
+CLOSED_SLUG = "closed"
+
+
 def ticket_token():
     return uuid.uuid4().hex[:12].upper()
 
@@ -267,6 +275,31 @@ class Ticket(models.Model):
         help_text="Se completa sola con la primera respuesta de soporte visible para el cliente",
     )
 
+    # Equipo afectado (opcional): arma el historial de cada equipo del inventario
+    equipment = models.ForeignKey(
+        "Equipment", on_delete=models.SET_NULL, null=True, blank=True,
+        related_name="tickets", verbose_name="Equipo",
+    )
+    # Cobro en el que se incluyó. Un ticket entra en un solo cobro vigente.
+    cobro = models.ForeignKey(
+        "Cobro", on_delete=models.SET_NULL, null=True, blank=True,
+        related_name="tickets", verbose_name="Cobro",
+    )
+    status_changed_at = models.DateTimeField(
+        null=True, blank=True, editable=False, verbose_name="Último cambio de estado",
+    )
+
+    # "¿Quedó solucionado?" que responde el cliente al resolverse el ticket
+    CSAT_CHOICES = [("yes", "Sí, quedó solucionado"), ("no", "No, sigue el problema")]
+    csat_rating = models.CharField(
+        max_length=3, choices=CSAT_CHOICES, blank=True, verbose_name="¿Quedó solucionado?",
+    )
+    csat_at = models.DateTimeField(null=True, blank=True, verbose_name="Respondió la encuesta")
+
+    # Automatizaciones: evitan repetir el mismo aviso
+    sla_alert_sent_at = models.DateTimeField(null=True, blank=True, editable=False)
+    reminder_sent_at = models.DateTimeField(null=True, blank=True, editable=False)
+
     def __str__(self):
         return f"[{self.token}] {self.subject}"
 
@@ -281,6 +314,8 @@ class Ticket(models.Model):
         # El vencimiento se deriva de la fecha de creación y la prioridad, así
         # queda correcto aunque la prioridad se cambie desde el panel o el admin.
         adding = self._state.adding
+        if adding and not self.status_changed_at:
+            self.status_changed_at = timezone.now()
         if not adding:
             due = self.compute_sla_due()
             if due != self.sla_due_at:
@@ -398,6 +433,25 @@ class Ticket(models.Model):
         )
         return self._send_mail(subject_line, message, [admin_email])
 
+    def portal_url(self):
+        return f"{settings.SITE_URL}/portal/{self.company.slug}/ticket/{self.token}/"
+
+    def asks_csat(self):
+        """True si el ticket está resuelto, sin respuesta a la encuesta y la encuesta está activa."""
+        return (
+            bool(self.status_id) and self.status.slug == RESOLVED_SLUG
+            and not self.csat_rating and AppSettings.load().csat_enabled
+        )
+
+    def _csat_block(self):
+        if not self.asks_csat():
+            return ""
+        return (
+            "¿Quedó solucionado? Respóndelo con un clic:\n"
+            f"{self.portal_url()}?solucionado=si\n"
+            "Si sigue el problema, en el mismo enlace puedes contarnos qué pasa y lo reabrimos.\n\n"
+        )
+
     def send_staff_reply_email(self, comment, new_status=None):
         """Email al cliente con el texto de la respuesta (y el nuevo estado, si cambió)."""
         subject_line = f"Respuesta a tu ticket #{self.token} — {self.subject}"
@@ -407,8 +461,9 @@ class Ticket(models.Model):
             f"{comment.author_name} respondió tu ticket:\n\n"
             f"{comment.message}\n\n"
             f"{status_line}"
+            f"{self._csat_block()}"
             f"Para responder o ver el detalle:\n"
-            f"{settings.SITE_URL}/portal/{self.company.slug}/ticket/{self.token}/\n\n"
+            f"{self.portal_url()}\n\n"
             f"Gracias,\nEquipo de Soporte"
         )
         return self._send_mail(subject_line, message, [self.requester_email])
@@ -420,11 +475,22 @@ class Ticket(models.Model):
             f"El estado de tu ticket ha cambiado a: {new_status_name}\n\n"
             f"Ticket: #{self.token}\n"
             f"Asunto: {self.subject}\n\n"
+            f"{self._csat_block()}"
             f"Puedes ver los detalles en:\n"
-            f"{settings.SITE_URL}/portal/{self.company.slug}/ticket/{self.token}/\n\n"
+            f"{self.portal_url()}\n\n"
             f"Gracias,\nEquipo de Soporte"
         )
         self._send_mail(subject_line, message, [self.requester_email])
+
+    def send_waiting_reminder_email(self):
+        subject_line = f"Seguimos esperando tu respuesta — ticket #{self.token}"
+        message = (
+            f"Hola {self.requester_name},\n\n"
+            f"Tu ticket «{self.subject}» está esperando tu respuesta para poder continuar.\n\n"
+            f"Responde aquí:\n{self.portal_url()}\n\n"
+            f"Gracias,\nEquipo de Soporte"
+        )
+        return self._send_mail(subject_line, message, [self.requester_email])
 
     class Meta:
         verbose_name = "Ticket"
@@ -484,6 +550,9 @@ class TicketEvent(models.Model):
         ("priority", "Prioridad"),
         ("value",    "Valor"),
         ("billed",   "Facturación"),
+        ("equipment", "Equipo"),
+        ("csat",     "Encuesta"),
+        ("auto",     "Automático"),
     ]
     ticket = models.ForeignKey(Ticket, on_delete=models.CASCADE, related_name="events")
     kind = models.CharField(max_length=20, choices=KIND_CHOICES)
@@ -585,3 +654,101 @@ class Equipment(models.Model):
         verbose_name = "Equipo"
         verbose_name_plural = "Equipos"
         ordering = ["company", "device_type", "brand"]
+
+
+# ─────────────────────────────────────────────────────────────
+#  COBROS
+# ─────────────────────────────────────────────────────────────
+
+class Cobro(models.Model):
+    """Agrupa tickets resueltos de una empresa en un documento con número y PDF."""
+    STATUS_PENDING = "pending"
+    STATUS_PAID = "paid"
+    STATUS_VOID = "void"
+    STATUS_CHOICES = [
+        (STATUS_PENDING, "Pendiente de pago"),
+        (STATUS_PAID, "Pagado"),
+        (STATUS_VOID, "Anulado"),
+    ]
+
+    number = models.CharField(max_length=20, unique=True, verbose_name="Número")
+    company = models.ForeignKey(Company, on_delete=models.PROTECT, related_name="cobros", verbose_name="Empresa")
+    period_label = models.CharField(max_length=60, verbose_name="Período")
+    status = models.CharField(max_length=10, choices=STATUS_CHOICES, default=STATUS_PENDING, verbose_name="Estado")
+    total = models.DecimalField(max_digits=12, decimal_places=2, default=0, verbose_name="Total (CLP)")
+    issued_at = models.DateTimeField(default=timezone.now, verbose_name="Emitido")
+    issued_by = models.CharField(max_length=200, blank=True, verbose_name="Emitido por")
+    paid_at = models.DateTimeField(null=True, blank=True, verbose_name="Pagado el")
+    voided_at = models.DateTimeField(null=True, blank=True, verbose_name="Anulado el")
+    notes = models.TextField(blank=True, verbose_name="Notas")
+
+    def __str__(self):
+        return f"{self.number} · {self.company.name}"
+
+    @staticmethod
+    def next_number(year):
+        prefix = f"COB-{year}-"
+        used = [
+            int(n.rsplit("-", 1)[1])
+            for n in Cobro.objects.filter(number__startswith=prefix).values_list("number", flat=True)
+            if n.rsplit("-", 1)[1].isdigit()
+        ]
+        return f"{prefix}{(max(used) + 1 if used else 1):03d}"
+
+    class Meta:
+        verbose_name = "Cobro"
+        verbose_name_plural = "Cobros"
+        ordering = ["-issued_at", "-id"]
+
+
+class CobroItem(models.Model):
+    """Línea de un cobro. Copia los datos del ticket al emitir: si después
+    cambia el valor del ticket, el cobro emitido no cambia."""
+    cobro = models.ForeignKey(Cobro, on_delete=models.CASCADE, related_name="items")
+    ticket = models.ForeignKey(Ticket, on_delete=models.SET_NULL, null=True, blank=True, related_name="cobro_items")
+    token = models.CharField(max_length=12)
+    subject = models.CharField(max_length=300)
+    category = models.CharField(max_length=20, blank=True)
+    requester = models.CharField(max_length=200, blank=True)
+    closed_at = models.DateTimeField(null=True, blank=True)
+    value = models.DecimalField(max_digits=10, decimal_places=2)
+
+    def __str__(self):
+        return f"{self.cobro.number} · {self.token}"
+
+    def get_category_display(self):
+        return dict(Ticket.CATEGORY_CHOICES).get(self.category, self.category)
+
+    class Meta:
+        verbose_name = "Línea de cobro"
+        verbose_name_plural = "Líneas de cobro"
+        ordering = ["closed_at", "id"]
+
+
+# ─────────────────────────────────────────────────────────────
+#  CONFIGURACIÓN
+# ─────────────────────────────────────────────────────────────
+
+class AppSettings(models.Model):
+    """Reglas que se editan desde Configuración. Siempre una sola fila (pk=1)."""
+    csat_enabled = models.BooleanField(
+        default=True, verbose_name="Preguntar «¿Quedó solucionado?» al resolver",
+    )
+    autoclose_enabled = models.BooleanField(default=True, verbose_name="Cerrar resueltos sin respuesta")
+    autoclose_days = models.PositiveSmallIntegerField(default=5, verbose_name="Días para cerrar")
+    sla_alert_enabled = models.BooleanField(default=True, verbose_name="Avisarme cuando un ticket sale de SLA")
+    reminder_enabled = models.BooleanField(default=False, verbose_name="Recordar al cliente que esperamos su respuesta")
+    reminder_days = models.PositiveSmallIntegerField(default=3, verbose_name="Días esperando antes del recordatorio")
+    automations_ran_at = models.DateTimeField(null=True, blank=True, editable=False)
+
+    def __str__(self):
+        return "Configuración"
+
+    @classmethod
+    def load(cls):
+        obj, _ = cls.objects.get_or_create(pk=1)
+        return obj
+
+    class Meta:
+        verbose_name = "Configuración"
+        verbose_name_plural = "Configuración"

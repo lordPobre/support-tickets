@@ -1,0 +1,130 @@
+{% extends "base.html" %}
+{% load ui %}
+{% block title %}Tablero — SoporteApp{% endblock %}
+
+{% block content %}
+<header class="flex flex-wrap items-center gap-3 border-b border-slate-200 bg-white px-4 py-4 lg:px-6">
+  <div class="mr-auto flex flex-col gap-0.5">
+    <h1 class="text-xl font-bold">Tablero</h1>
+    <span class="text-[13px] text-slate-600">Arrastra una tarjeta a otra columna para cambiar su estado. Se avisa al cliente si el estado lo tiene activado.</span>
+  </div>
+  <nav aria-label="Vista" class="flex rounded-lg bg-slate-100 p-1">
+    <a href="{% url 'ticket_list' %}" class="rounded-md px-3 py-1.5 text-[13px] text-slate-600 hover:text-slate-900">Lista</a>
+    <span class="rounded-md bg-white px-3 py-1.5 text-[13px] font-semibold shadow-sm" aria-current="page">Tablero</span>
+  </nav>
+  <form method="get">
+    <label for="board-company" class="sr-only">Empresa</label>
+    <select id="board-company" name="company" class="field min-h-[38px] cursor-pointer py-1.5" onchange="this.form.submit()">
+      <option value="">Todas las empresas</option>
+      {% for c in companies %}<option value="{{ c.pk }}" {% if company_id == c.pk|stringformat:"s" %}selected{% endif %}>{{ c.name }}</option>{% endfor %}
+    </select>
+    <noscript><button type="submit" class="btn-secondary btn-sm">Filtrar</button></noscript>
+  </form>
+</header>
+
+<div id="board-status" role="status" aria-live="polite" class="fixed bottom-4 left-1/2 z-40 hidden -translate-x-1/2 rounded-lg bg-slate-900 px-4 py-2.5 text-sm font-medium text-white shadow-lg"></div>
+{% csrf_token %}
+
+<div class="relative overflow-x-auto">
+  <div class="flex items-start gap-4 px-4 py-5 lg:px-6">
+    {% for col in columns %}
+    <section class="kanban-col flex min-w-[260px] flex-1 basis-0 flex-col gap-2.5 rounded-xl bg-slate-100 p-2.5" data-status="{{ col.status.pk }}" aria-labelledby="col-{{ forloop.counter }}">
+      <div class="flex items-center gap-2 px-1.5 py-1">
+        <span class="h-2 w-2 flex-shrink-0 rounded-full" style="background:{{ col.status.color }}"></span>
+        <h2 id="col-{{ forloop.counter }}" class="text-sm font-semibold">{% if col.is_resolved %}Por cobrar{% else %}{{ col.status.name }}{% endif %}</h2>
+        <span class="rounded-full bg-white px-1.5 text-xs font-semibold tabular-nums text-slate-600">{{ col.cards|length }}{% if col.hidden %}+{% endif %}</span>
+        {% if col.total %}<span class="ml-auto whitespace-nowrap text-xs tabular-nums text-slate-600">{{ col.total|clp }}</span>{% endif %}
+      </div>
+
+      {% for t in col.cards %}
+      <article class="kanban-card card flex cursor-grab flex-col gap-2 p-3 active:cursor-grabbing" draggable="true" data-token="{{ t.token }}" data-status="{{ t.status_id }}">
+        <div class="flex items-center gap-2">
+          <span class="font-mono text-[11px] text-slate-600">{{ t.token }}</span>
+          {% if t.priority %}<span class="chip ml-auto" style="{{ t.priority.color|badge_style }}">{{ t.priority.name }}</span>{% endif %}
+        </div>
+        <a href="{% url 'ticket_detail' t.token %}?view=all" class="text-sm font-semibold leading-snug text-slate-900 hover:text-brand-700" draggable="false">{{ t.subject }}</a>
+        <span class="text-xs text-slate-600">{{ t.company.name }} · {{ t.requester_name }}</span>
+        <div class="flex flex-wrap items-center gap-1.5">
+          {% if not col.is_resolved %}{% with s=t.sla %}<span class="chip {{ s.classes }}">{% icon "clock" "w-3 h-3" %} {{ s.label }}</span>{% endwith %}
+          {% else %}<span class="chip bg-slate-100 text-slate-700">{{ t.status.name }} · {{ t.closed_at|date:"d/m" }}</span>{% endif %}
+          <span class="chip bg-slate-100 text-slate-700">{{ t.get_category_display }}</span>
+          <span class="ml-auto text-[13px] font-semibold tabular-nums {% if t.assigned_value is None %}text-brand-700{% endif %}">{% if t.assigned_value is None %}Sin valor{% else %}{{ t.assigned_value|clp }}{% endif %}</span>
+        </div>
+        <details class="group">
+          <summary class="btn-ghost btn-sm -mx-1 w-fit list-none text-xs">{% icon "arrow-right" "w-3.5 h-3.5" %} Mover a…</summary>
+          <form method="post" action="{% url 'ticket_move' t.token %}" class="mt-2 flex gap-1.5">
+            {% csrf_token %}
+            <input type="hidden" name="next" value="{{ request.get_full_path }}" />
+            <label for="move-{{ t.token }}" class="sr-only">Nuevo estado de {{ t.token }}</label>
+            <select id="move-{{ t.token }}" name="status_id" class="field min-h-[32px] cursor-pointer py-1 text-[13px]">
+              {% for st in move_targets %}<option value="{{ st.pk }}" {% if st.pk == t.status_id %}selected{% endif %}>{{ st.name }}{% if st.notify_client %} · avisa{% endif %}</option>{% endfor %}
+            </select>
+            <button type="submit" class="btn-secondary btn-sm">Mover</button>
+          </form>
+        </details>
+      </article>
+      {% empty %}
+      <p class="px-2 py-6 text-center text-xs text-slate-600">Sin tickets</p>
+      {% endfor %}
+
+      {% if col.hidden %}<a href="{% url 'ticket_list' %}?view=unbilled{% if company_id %}&company={{ company_id }}{% endif %}" class="px-2 text-center text-xs font-semibold text-brand-700 hover:text-brand-900">y {{ col.hidden }} más en la bandeja</a>{% endif %}
+      {% if col.is_resolved and col.cards %}
+      <a href="{% url 'cobro_new' %}{% if company_id %}?company={{ company_id }}{% endif %}" class="flex min-h-[38px] items-center justify-center rounded-lg border border-dashed border-emerald-300 bg-emerald-50 px-2 text-[13px] font-semibold text-emerald-800 hover:bg-emerald-100">Emitir cobro{% if col.total %} · {{ col.total|clp }}{% endif %}</a>
+      {% endif %}
+    </section>
+    {% endfor %}
+  </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+(() => {
+  const csrf = document.querySelector('[name=csrfmiddlewaretoken]').value;
+  const live = document.getElementById('board-status');
+  const moveUrl = token => '{% url "ticket_move" "TOKEN" %}'.replace('TOKEN', encodeURIComponent(token));
+  function say(text) { live.textContent = text; live.classList.remove('hidden'); }
+  let dragged = null;
+
+  document.querySelectorAll('.kanban-card').forEach(card => {
+    card.addEventListener('dragstart', (e) => {
+      dragged = card; card.classList.add('is-dragging');
+      e.dataTransfer.effectAllowed = 'move';
+      e.dataTransfer.setData('text/plain', card.dataset.token);
+    });
+    card.addEventListener('dragend', () => { card.classList.remove('is-dragging'); dragged = null; });
+  });
+
+  document.querySelectorAll('.kanban-col').forEach(col => {
+    col.addEventListener('dragover', (e) => {
+      if (!dragged || dragged.dataset.status === col.dataset.status) return;
+      e.preventDefault(); col.classList.add('is-over');
+    });
+    col.addEventListener('dragleave', (e) => { if (!col.contains(e.relatedTarget)) col.classList.remove('is-over'); });
+    col.addEventListener('drop', async (e) => {
+      e.preventDefault(); col.classList.remove('is-over');
+      if (!dragged || dragged.dataset.status === col.dataset.status) return;
+      const card = dragged, token = card.dataset.token;
+      card.style.opacity = '.4';
+      const body = new FormData();
+      body.append('status_id', col.dataset.status);
+      body.append('csrfmiddlewaretoken', csrf);
+      try {
+        say('Guardando…');
+        const r = await fetch(moveUrl(token), {
+          method: 'POST', body, headers: { 'x-requested-with': 'XMLHttpRequest' },
+        });
+        const data = await r.json();
+        if (!r.ok || !data.ok) throw new Error(data.message);
+        say(data.message);
+        window.location.reload();  // recarga: contadores, totales y SLA quedan al día
+      } catch (err) {
+        card.style.opacity = '';
+        say('No se pudo mover el ticket. ' + (err.message || 'Revisa tu conexión.'));
+        setTimeout(() => live.classList.add('hidden'), 5000);
+      }
+    });
+  });
+})();
+</script>
+{% endblock %}

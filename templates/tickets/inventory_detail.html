@@ -60,29 +60,38 @@
     </section>
   </div>
 
-  <section class="card overflow-hidden" aria-labelledby="tk-title">
-    <div class="card-header">
-      <h2 id="tk-title" class="card-title">{% if equipment.assigned_to %}Tickets de {{ equipment.assigned_to.name }}{% else %}Tickets{% endif %}</h2>
+  <div class="flex flex-col gap-5">
+    {% if pattern %}
+    <div role="note" class="flex items-start gap-2.5 rounded-xl bg-brand-50 px-4 py-3 text-[13px] leading-relaxed text-brand-900">
+      {% icon "lightbulb" "mt-0.5 w-4 h-4 flex-shrink-0" %}
+      <span><strong>Patrón detectado:</strong> {{ recent_count }} tickets en los últimos {{ pattern_days }} días. Puede convenir evaluar su reemplazo.</span>
     </div>
-    {% if related_tickets %}
-    <ul role="list" class="divide-y divide-slate-100">
-      {% for t in related_tickets %}
-      <li>
-        <a href="{% url 'ticket_detail' t.token %}?view=all" class="flex items-center gap-3 px-5 py-3 hover:bg-slate-50">
-          <span class="flex min-w-0 flex-1 flex-col gap-0.5">
-            <span class="truncate text-sm font-semibold">{{ t.subject }}</span>
-            <span class="font-mono text-[11px] text-slate-600">{{ t.token }} · {{ t.created_at|date:"d/m/Y" }}</span>
-          </span>
-          {% if t.status %}<span class="chip" style="{{ t.status.color|badge_style }}"><span class="chip-dot" style="background:{{ t.status.color }}"></span>{{ t.status.name }}</span>{% endif %}
-          {% if t.assigned_value %}<span class="w-20 text-right text-[13px] font-semibold tabular-nums">{{ t.assigned_value|clp }}</span>{% endif %}
-        </a>
-      </li>
-      {% endfor %}
-    </ul>
-    <p class="border-t border-slate-100 px-5 py-3 text-xs text-slate-600">Son los tickets de la persona asignada. El historial propio del equipo llega cuando los tickets se puedan asociar a un equipo.</p>
-    {% else %}
-    <p class="px-5 py-10 text-center text-sm text-slate-600">{% if equipment.assigned_to %}Esta persona no tiene tickets.{% else %}Asigna el equipo a alguien para ver sus tickets aquí.{% endif %}</p>
     {% endif %}
-  </section>
+
+    <section class="card overflow-hidden" aria-labelledby="tk-title">
+      <div class="card-header">
+        <h2 id="tk-title" class="card-title">Historial del equipo</h2>
+        <span class="ml-auto text-xs text-slate-600">{{ equipment_tickets_total }} ticket{{ equipment_tickets_total|pluralize }}{% if billed_total %} · {{ billed_total|clp }} en total{% endif %}</span>
+      </div>
+      {% if equipment_tickets %}
+      <ul role="list" class="divide-y divide-slate-100">
+        {% for t in equipment_tickets %}
+        <li>
+          <a href="{% url 'ticket_detail' t.token %}?view=all" class="flex items-center gap-3 px-5 py-3 hover:bg-slate-50">
+            <span class="flex min-w-0 flex-1 flex-col gap-0.5">
+              <span class="truncate text-sm font-semibold">{{ t.subject }}</span>
+              <span class="font-mono text-[11px] text-slate-600">{{ t.token }} · {{ t.created_at|date:"d/m/Y" }} · {{ t.requester_name }}</span>
+            </span>
+            {% if t.status %}<span class="chip" style="{{ t.status.color|badge_style }}"><span class="chip-dot" style="background:{{ t.status.color }}"></span>{{ t.status.name }}</span>{% endif %}
+            {% if t.assigned_value %}<span class="w-20 text-right text-[13px] font-semibold tabular-nums">{{ t.assigned_value|clp }}</span>{% endif %}
+          </a>
+        </li>
+        {% endfor %}
+      </ul>
+      {% else %}
+      <p class="px-5 py-10 text-center text-sm text-slate-600">Ningún ticket asociado a este equipo todavía. Asócialo desde el detalle de un ticket (campo «Equipo») o el cliente lo elige al crear el ticket en el portal.</p>
+      {% endif %}
+    </section>
+  </div>
 </div>
 {% endblock %}

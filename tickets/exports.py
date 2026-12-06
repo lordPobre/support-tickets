@@ -406,3 +406,114 @@ def generate_ticket_image(ticket):
     img.save(buf, format="PNG", optimize=True)
     buf.seek(0)
     return buf
+
+# ─────────────────────────────────────────────────────────────
+#  PDF DE COBRO
+# ─────────────────────────────────────────────────────────────
+
+MESES = ["enero", "febrero", "marzo", "abril", "mayo", "junio",
+         "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"]
+
+
+def _fecha_larga(dt):
+    return f"{dt.day} de {MESES[dt.month - 1]} de {dt.year}"
+
+
+def _clp(value):
+    return "—" if value is None else f"$ {int(value):,}".replace(",", ".")
+
+
+def build_billing_pdf(company_name, rows, issued_at, number=None, period=None, status_label=None,
+                      fourth_header="Estado"):
+    """
+    PDF de detalle de cobro.
+
+    rows: dicts con token, subject, category, status y value (Decimal o None).
+    "status" llena la cuarta columna, cuyo título es fourth_header (en un cobro, la fecha de cierre).
+    Lo usan el PDF de la lista filtrada y el de cada cobro emitido (con número).
+    """
+    from xml.sax.saxutils import escape
+
+    buffer = io.BytesIO()
+    doc = SimpleDocTemplate(
+        buffer, pagesize=A4,
+        rightMargin=2 * cm, leftMargin=2 * cm, topMargin=2 * cm, bottomMargin=2 * cm,
+        title=f"Cobro {number}" if number else "Detalle de cobro",
+    )
+    styles = getSampleStyleSheet()
+    brand = colors.HexColor("#4F46E5")
+    dark = colors.HexColor("#111827")
+    muted = colors.HexColor("#6B7280")
+    light = colors.HexColor("#F9FAFB")
+    border = colors.HexColor("#E5E7EB")
+
+    s_title = ParagraphStyle("t", fontSize=22, textColor=brand, fontName="Helvetica-Bold", spaceAfter=10)
+    s_sub = ParagraphStyle("s", fontSize=11, textColor=dark, fontName="Helvetica-Bold", spaceAfter=4)
+    s_meta = ParagraphStyle("m", fontSize=9, textColor=muted, fontName="Helvetica")
+    s_center = ParagraphStyle("c", fontSize=9, fontName="Helvetica", alignment=TA_CENTER)
+    s_right = ParagraphStyle("r", fontSize=9, fontName="Helvetica", alignment=TA_RIGHT)
+
+    story = [
+        Paragraph("Perseus Technology", s_title),
+        Spacer(1, 0.15 * cm),
+        Paragraph(f"Detalle de Cobro{' ' + escape(number) if number else ''} — Soporte TI", s_sub),
+        Spacer(1, 0.2 * cm),
+        Paragraph(f"Empresa: <b>{escape(company_name)}</b>", s_meta),
+        Paragraph(f"Fecha de emisión: {_fecha_larga(issued_at)}", s_meta),
+    ]
+    if period:
+        story.append(Paragraph(f"Período: {escape(period)}", s_meta))
+    if status_label:
+        story.append(Paragraph(f"Estado: {escape(status_label)}", s_meta))
+    story += [Spacer(1, 0.4 * cm), HRFlowable(width="100%", thickness=1.5, color=brand), Spacer(1, 0.4 * cm)]
+
+    header = [Paragraph(f"<b>{h}</b>", s_center) for h in ("Token", "Asunto", "Categoría", escape(fourth_header), "Valor (CLP)")]
+    data = [header]
+    total = 0
+    cat_labels = {"software": "Software", "hardware": "Hardware", "email": "Email"}
+    for r in rows:
+        if r["value"] is not None:
+            total += r["value"]
+        data.append([
+            Paragraph(f'<font color="#4F46E5"><b>{escape(r["token"])}</b></font>', s_center),
+            Paragraph(escape(r["subject"]), styles["Normal"]),
+            Paragraph(cat_labels.get(r["category"], escape(r["category"] or "—")), s_center),
+            Paragraph(escape(r["status"] or "—"), s_center),
+            Paragraph(f"<b>{_clp(r['value'])}</b>", s_right),
+        ])
+
+    table = Table(data, colWidths=[3.0 * cm, 6.0 * cm, 2.8 * cm, 2.4 * cm, 2.8 * cm], repeatRows=1)
+    table.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, 0), brand),
+        ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+        ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+        ("FONTSIZE", (0, 0), (-1, 0), 9),
+        ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, light]),
+        ("GRID", (0, 0), (-1, -1), 0.5, border),
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        ("TOPPADDING", (0, 0), (-1, -1), 6),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
+        ("LEFTPADDING", (0, 0), (-1, -1), 8),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 8),
+        ("FONTSIZE", (0, 1), (-1, -1), 8),
+    ]))
+    story += [
+        table,
+        Spacer(1, 0.6 * cm),
+        HRFlowable(width="100%", thickness=0.5, color=border),
+        Spacer(1, 0.3 * cm),
+        Paragraph(f"Total de tickets: {len(rows)}", s_meta),
+        Spacer(1, 0.2 * cm),
+        Paragraph("TOTAL A COBRAR", ParagraphStyle("tl", fontSize=12, textColor=dark,
+                                                   fontName="Helvetica-Bold", alignment=TA_RIGHT)),
+        Paragraph(_clp(total), ParagraphStyle("tv", fontSize=14, textColor=brand,
+                                              fontName="Helvetica-Bold", alignment=TA_RIGHT)),
+        Spacer(1, 0.6 * cm),
+        HRFlowable(width="100%", thickness=0.5, color=border),
+        Spacer(1, 0.3 * cm),
+        Paragraph("Este documento es un detalle interno de servicios prestados. "
+                  "Perseus Technology — soporte@perseustechnology.dev", s_meta),
+    ]
+    doc.build(story)
+    buffer.seek(0)
+    return buffer

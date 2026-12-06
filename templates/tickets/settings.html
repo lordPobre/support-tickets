@@ -1,0 +1,176 @@
+{% extends "base.html" %}
+{% load ui %}
+{% block title %}Configuración — SoporteApp{% endblock %}
+
+{% block content %}
+<header id="top" class="flex flex-wrap items-center gap-3 border-b border-slate-200 bg-white px-4 py-4 lg:px-6">
+  <div class="mr-auto flex flex-col gap-0.5">
+    <h1 class="text-xl font-bold">Configuración</h1>
+    <span class="text-[13px] text-slate-600">Reglas que usan la bandeja, el portal y los emails</span>
+  </div>
+  <a href="{% url 'admin:index' %}" class="btn-ghost">{% icon "settings" %} Administración avanzada</a>
+</header>
+
+<div class="grid grid-cols-1 items-start gap-4 px-4 py-5 lg:px-6 xl:grid-cols-2">
+  <div class="flex flex-col gap-4">
+
+    <!-- Prioridades y SLA -->
+    <section id="sla" class="card p-5" aria-labelledby="sla-title">
+      <h2 id="sla-title" class="card-title">Prioridades y SLA</h2>
+      <p class="mt-1 text-[13px] text-slate-600">Plazo para la primera respuesta según prioridad. Al guardar se recalcula el vencimiento de los tickets abiertos que aún esperan respuesta.</p>
+      <form method="post" class="mt-3 flex flex-col">
+        {% csrf_token %}<input type="hidden" name="section" value="sla" />
+        {% for p in priorities %}
+        <div class="flex flex-wrap items-center gap-3 border-t border-slate-100 py-2.5">
+          <span class="chip min-w-[64px] justify-center px-2.5 py-1" style="{{ p.obj.color|badge_style }}">{{ p.obj.name }}</span>
+          <span class="flex-1 text-[13px] text-slate-600">{{ p.hint }}</span>
+          <label class="flex items-center gap-2 text-[13px] text-slate-700">
+            <input type="number" name="sla_{{ p.obj.pk }}" value="{{ p.obj.sla_hours }}" min="1" max="720" required
+                   class="field min-h-[36px] w-20 py-1 text-right tabular-nums" aria-label="Horas de SLA para {{ p.obj.name }}" />
+            horas
+          </label>
+        </div>
+        {% endfor %}
+        <button type="submit" class="btn-secondary btn-sm mt-2 w-fit">Guardar plazos</button>
+      </form>
+    </section>
+
+    <!-- Estados -->
+    <section id="states" class="card p-5" aria-labelledby="states-title">
+      <div class="flex items-center gap-2">
+        <h2 id="states-title" class="card-title">Estados</h2>
+        <a href="{% url 'admin:tickets_ticketstatus_add' %}" class="btn-ghost btn-sm ml-auto">{% icon "plus" "w-4 h-4" %} Estado</a>
+      </div>
+      <form method="post" class="mt-2">
+        {% csrf_token %}<input type="hidden" name="section" value="states" />
+        <div class="relative overflow-x-auto">
+          <table class="w-full min-w-[380px] text-[13px]">
+            <thead><tr class="text-left text-slate-600"><th class="py-2 font-semibold">Estado</th><th class="px-2 py-2 text-center font-semibold">Cierra el ticket</th><th class="py-2 pl-2 text-center font-semibold">Avisa al cliente</th></tr></thead>
+            <tbody>
+              {% for st in statuses %}
+              <tr class="border-t border-slate-100">
+                <td class="py-2.5"><span class="inline-flex items-center gap-2 font-medium"><span class="h-2.5 w-2.5 rounded-full" style="background:{{ st.color }}"></span>{{ st.name }}</span></td>
+                <td class="px-2 py-2.5 text-center font-semibold {% if st.is_closed_state %}text-emerald-700{% else %}text-slate-500{% endif %}">{% if st.is_closed_state %}Sí{% else %}—{% endif %}</td>
+                <td class="py-2.5 pl-2 text-center">
+                  <input type="checkbox" name="notify_{{ st.pk }}" value="1" class="switch align-middle" role="switch" {% if st.notify_client %}checked{% endif %} aria-label="Avisar al cliente al pasar a {{ st.name }}" />
+                </td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        <button type="submit" class="btn-secondary btn-sm mt-3">Guardar estados</button>
+      </form>
+    </section>
+  </div>
+
+  <div class="flex flex-col gap-4">
+    <!-- Automatizaciones -->
+    <section id="automations" class="card p-5" aria-labelledby="auto-title">
+      <h2 id="auto-title" class="card-title">Notificaciones y automatizaciones</h2>
+      <form method="post" class="mt-2 flex flex-col">
+        {% csrf_token %}<input type="hidden" name="section" value="automations" />
+        <div class="flex items-center gap-3 border-t border-slate-100 py-3">
+          <label for="a-csat" class="flex flex-1 flex-col gap-0.5">
+            <span class="text-[13px] font-semibold">Preguntar «¿Quedó solucionado?» al resolver</span>
+            <span class="text-xs text-slate-600">Va en el email de «Resuelto» y en el portal. «Sí» cierra el ticket; «No» lo reabre y te avisa.</span>
+          </label>
+          <input id="a-csat" type="checkbox" name="csat_enabled" value="1" class="switch" role="switch" {% if config.csat_enabled %}checked{% endif %} />
+        </div>
+        <div class="flex items-center gap-3 border-t border-slate-100 py-3">
+          <div class="flex flex-1 flex-col gap-1">
+            <label for="a-close" class="text-[13px] font-semibold">Cerrar resueltos sin respuesta</label>
+            <span class="flex flex-wrap items-center gap-1.5 text-xs text-slate-600">
+              Pasan a «Cerrado» después de
+              <input type="number" name="autoclose_days" value="{{ config.autoclose_days }}" min="1" max="60" class="field min-h-[30px] w-16 px-2 py-0.5 text-right text-xs" aria-label="Días para cerrar" />
+              días en «Resuelto».
+            </span>
+          </div>
+          <input id="a-close" type="checkbox" name="autoclose_enabled" value="1" class="switch" role="switch" {% if config.autoclose_enabled %}checked{% endif %} />
+        </div>
+        <div class="flex items-center gap-3 border-t border-slate-100 py-3">
+          <label for="a-sla" class="flex flex-1 flex-col gap-0.5">
+            <span class="text-[13px] font-semibold">Avisarme cuando un ticket sale de SLA</span>
+            <span class="text-xs text-slate-600">Un email con los tickets que vencieron sin primera respuesta. No se repite por ticket.</span>
+          </label>
+          <input id="a-sla" type="checkbox" name="sla_alert_enabled" value="1" class="switch" role="switch" {% if config.sla_alert_enabled %}checked{% endif %} />
+        </div>
+        <div class="flex items-center gap-3 border-t border-slate-100 py-3">
+          <div class="flex flex-1 flex-col gap-1">
+            <label for="a-remind" class="text-[13px] font-semibold">Recordar al cliente que esperamos su respuesta</label>
+            <span class="flex flex-wrap items-center gap-1.5 text-xs text-slate-600">
+              Un email después de
+              <input type="number" name="reminder_days" value="{{ config.reminder_days }}" min="1" max="30" class="field min-h-[30px] w-16 px-2 py-0.5 text-right text-xs" aria-label="Días esperando antes del recordatorio" />
+              días en «Esperando cliente».
+            </span>
+          </div>
+          <input id="a-remind" type="checkbox" name="reminder_enabled" value="1" class="switch" role="switch" {% if config.reminder_enabled %}checked{% endif %} />
+        </div>
+        <div class="flex items-center gap-3 border-t border-slate-100 py-3 text-xs text-slate-600">
+          {% icon "mail" "w-4 h-4 flex-shrink-0" %}
+          <span>Cuando un cliente responde en el portal siempre te llega un email.</span>
+        </div>
+        <button type="submit" class="btn-secondary btn-sm mt-1 w-fit">Guardar automatizaciones</button>
+      </form>
+      <form method="post" class="mt-4 flex flex-wrap items-center gap-3 rounded-lg bg-slate-50 px-3 py-2.5 text-xs text-slate-600">
+        {% csrf_token %}<input type="hidden" name="section" value="run" />
+        <span class="flex-1">Corren al abrir el panel, como máximo una vez por hora.{% if config.automations_ran_at %} Última vez: {{ config.automations_ran_at|date:"d/m H:i" }}.{% endif %}</span>
+        <button type="submit" class="btn-ghost btn-sm">Ejecutar ahora</button>
+      </form>
+    </section>
+
+    <!-- Respuestas guardadas -->
+    <section id="canned" class="card p-5" aria-labelledby="canned-title">
+      <div class="flex flex-wrap items-start gap-2">
+        <div class="flex flex-col gap-1">
+          <h2 id="canned-title" class="card-title">Respuestas guardadas</h2>
+          <span class="text-xs text-slate-600">Variables: <code class="font-mono">{nombre}</code> <code class="font-mono">{token}</code> <code class="font-mono">{empresa}</code> <code class="font-mono">{asunto}</code></span>
+        </div>
+      </div>
+
+      <details class="mt-3 rounded-lg border border-dashed border-slate-300 px-3 py-2.5">
+        <summary class="cursor-pointer text-[13px] font-semibold text-brand-700">{% icon "plus" "inline w-4 h-4 align-[-3px]" %} Nueva respuesta</summary>
+        <form method="post" class="mt-3 flex flex-col gap-2">
+          {% csrf_token %}<input type="hidden" name="section" value="canned" /><input type="hidden" name="op" value="create" />
+          <label for="cn-title" class="label mb-0">Título</label>
+          <input id="cn-title" name="title" maxlength="100" required class="field" placeholder="Ej: Pedir captura de pantalla" />
+          <label for="cn-body" class="label mb-0">Texto</label>
+          <textarea id="cn-body" name="body" rows="3" required class="field resize-y" placeholder="Hola {nombre}, …"></textarea>
+          <button type="submit" class="btn-primary btn-sm w-fit">Crear</button>
+        </form>
+      </details>
+
+      <div class="mt-3 flex flex-col gap-2.5">
+        {% for c in canned %}
+        <details class="rounded-lg border border-slate-200 px-3.5 py-3 {% if not c.is_active %}bg-slate-50{% endif %}">
+          <summary class="flex cursor-pointer list-none flex-col gap-1">
+            <span class="flex flex-wrap items-center gap-2">
+              <span class="text-sm font-semibold">{{ c.title }}</span>
+              {% if not c.is_active %}<span class="chip bg-slate-200 text-slate-700">Desactivada</span>{% endif %}
+              <span class="text-xs text-slate-600">usada {{ c.times_used }} {% if c.times_used == 1 %}vez{% else %}veces{% endif %}</span>
+              <span class="ml-auto text-xs font-semibold text-brand-700">Editar</span>
+            </span>
+            <span class="line-clamp-2 text-[13px] leading-relaxed text-slate-700">{{ c.body }}</span>
+          </summary>
+          <form method="post" class="mt-3 flex flex-col gap-2 border-t border-slate-100 pt-3">
+            {% csrf_token %}<input type="hidden" name="section" value="canned" /><input type="hidden" name="op" value="update" /><input type="hidden" name="id" value="{{ c.pk }}" />
+            <label for="c{{ c.pk }}-title" class="label mb-0">Título</label>
+            <input id="c{{ c.pk }}-title" name="title" value="{{ c.title }}" maxlength="100" required class="field" />
+            <label for="c{{ c.pk }}-body" class="label mb-0">Texto</label>
+            <textarea id="c{{ c.pk }}-body" name="body" rows="4" required class="field resize-y">{{ c.body }}</textarea>
+            <label class="flex items-center gap-2 text-[13px]"><input type="checkbox" name="is_active" value="1" class="switch" role="switch" {% if c.is_active %}checked{% endif %} /> Activa (aparece en el detalle del ticket)</label>
+            <div class="flex flex-wrap gap-2">
+              <button type="submit" class="btn-primary btn-sm">Guardar</button>
+              <button type="submit" name="op" value="delete" class="btn-ghost btn-sm text-red-700 hover:bg-red-50" formnovalidate
+                      onclick="return confirm('¿Eliminar «{{ c.title|escapejs }}»?')">{% icon "trash" "w-4 h-4" %} Eliminar</button>
+            </div>
+          </form>
+        </details>
+        {% empty %}
+        <p class="py-6 text-center text-sm text-slate-600">No hay respuestas guardadas.</p>
+        {% endfor %}
+      </div>
+    </section>
+  </div>
+</div>
+{% endblock %}

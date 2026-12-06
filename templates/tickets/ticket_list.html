@@ -18,6 +18,7 @@
          title="PDF con los tickets de esta vista y sus valores">
         {% icon "receipt" %} PDF de cobro
       </a>
+      <a href="{% url 'ticket_board' %}{% if filters.company %}?company={{ filters.company }}{% endif %}" class="btn-secondary">{% icon "kanban" %} Tablero</a>
       <a href="{% url 'ticket_export_excel' %}?{{ filters_qs }}" class="btn-secondary">{% icon "download" %} Excel</a>
       <a href="{% url 'admin:tickets_ticket_add' %}" class="btn-primary">{% icon "plus" %} Nuevo ticket</a>
     </div>

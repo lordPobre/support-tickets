@@ -6,8 +6,8 @@ from django.http import HttpResponse
 from django.utils import timezone
 from django.utils.text import slugify
 from .models import (
-    CannedResponse, Company, CompanyUser, Equipment, Ticket, TicketAttachment,
-    TicketComment, TicketEvent, TicketPriority, TicketStatus,
+    AppSettings, CannedResponse, Cobro, CobroItem, Company, CompanyUser, Equipment, Ticket,
+    TicketAttachment, TicketComment, TicketEvent, TicketPriority, TicketStatus,
 )
 
 
@@ -286,7 +286,7 @@ class TicketAdmin(admin.ModelAdmin):
     )
     list_filter = ("category", "status", "priority", "company", "is_billed", "created_at")
     search_fields = ("token", "subject", "requester_name", "requester_email")
-    readonly_fields = ("token", "created_at", "updated_at", "closed_at", "sla_due_at", "first_response_at")
+    readonly_fields = ("token", "created_at", "updated_at", "closed_at", "sla_due_at", "first_response_at", "cobro", "csat_rating", "csat_at")
     date_hierarchy = "created_at"
     inlines = [TicketAttachmentInline, TicketCommentInline, TicketEventInline]
     save_on_top = True
@@ -322,13 +322,17 @@ class TicketAdmin(admin.ModelAdmin):
             "fields": ("requester_name", "requester_email")
         }),
         ("Clasificación", {
-            "fields": ("category", "status", "priority", "impact_work", "impact_scope")
+            "fields": ("category", "status", "priority", "impact_work", "impact_scope", "equipment")
         }),
         ("SLA de primera respuesta", {
             "fields": ("sla_due_at", "first_response_at"),
         }),
+        ("¿Quedó solucionado?", {
+            "fields": ("csat_rating", "csat_at"),
+            "classes": ("collapse",),
+        }),
         ("Facturación", {
-            "fields": ("assigned_value", "is_billed"),
+            "fields": ("assigned_value", "is_billed", "cobro"),
             "classes": ("collapse",),
         }),
         ("Notas internas", {
@@ -398,6 +402,8 @@ class TicketAdmin(admin.ModelAdmin):
 
         if old and obj.status_id != old.status_id and obj.status:
             # Mismas reglas que el panel: closed_at al cerrar, se limpia al reabrir
+            obj.status_changed_at = timezone.now()
+            obj.reminder_sent_at = None
             if obj.status.is_closed_state:
                 obj.closed_at = obj.closed_at or timezone.now()
             else:
@@ -519,3 +525,45 @@ class EquipmentAdmin(admin.ModelAdmin):
             'border-radius:12px;font-size:12px;">{}</span>',
             color, obj.get_status_display()
         )
+
+
+class CobroItemInline(admin.TabularInline):
+    model = CobroItem
+    extra = 0
+    can_delete = False
+    fields = ("token", "subject", "category", "closed_at", "value")
+    readonly_fields = fields
+
+    def has_add_permission(self, request, obj=None):
+        return False
+
+
+@admin.register(Cobro)
+class CobroAdmin(admin.ModelAdmin):
+    """Solo consulta: los cobros se emiten, pagan y anulan desde el panel (Cobros)."""
+    list_display = ("number", "company", "period_label", "total", "status", "issued_at")
+    list_filter = ("status", "company")
+    search_fields = ("number", "company__name")
+    readonly_fields = ("number", "company", "period_label", "total", "status", "issued_at",
+                       "issued_by", "paid_at", "voided_at")
+    fields = readonly_fields + ("notes",)
+    inlines = [CobroItemInline]
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+
+@admin.register(AppSettings)
+class AppSettingsAdmin(admin.ModelAdmin):
+    list_display = ("__str__", "csat_enabled", "autoclose_enabled", "autoclose_days",
+                    "sla_alert_enabled", "reminder_enabled", "reminder_days")
+    readonly_fields = ("automations_ran_at",)
+
+    def has_add_permission(self, request):
+        return not AppSettings.objects.exists()
+
+    def has_delete_permission(self, request, obj=None):
+        return False

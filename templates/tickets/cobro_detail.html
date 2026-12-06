@@ -1,0 +1,72 @@
+{% extends "base.html" %}
+{% load ui %}
+{% block title %}{{ cobro.number }} — Cobros{% endblock %}
+
+{% block content %}
+<header class="flex flex-wrap items-center gap-3 border-b border-slate-200 bg-white px-4 py-4 lg:px-6">
+  <div class="mr-auto flex flex-col gap-1">
+    <nav aria-label="Ruta" class="text-[13px] text-slate-600"><a href="{% url 'cobros_list' %}" class="hover:text-brand-700">Cobros</a> / {{ cobro.number }}</nav>
+    <div class="flex flex-wrap items-center gap-2.5">
+      <h1 class="font-mono text-xl font-bold">{{ cobro.number }}</h1>
+      {% include "tickets/partials/cobro_status.html" %}
+    </div>
+  </div>
+  <a href="{% url 'cobro_pdf' cobro.pk %}" class="btn-secondary">{% icon "download" %} PDF</a>
+  {% if cobro.status == "pending" %}
+  <form method="post" action="{% url 'cobro_action' cobro.pk %}">
+    {% csrf_token %}<input type="hidden" name="action" value="pay" />
+    <button type="submit" class="btn-primary">{% icon "check-circle" %} Marcar pagado</button>
+  </form>
+  {% elif cobro.status == "paid" %}
+  <form method="post" action="{% url 'cobro_action' cobro.pk %}">
+    {% csrf_token %}<input type="hidden" name="action" value="unpay" />
+    <button type="submit" class="btn-secondary">Volver a pendiente</button>
+  </form>
+  {% endif %}
+</header>
+
+<div class="grid grid-cols-1 items-start gap-5 px-4 py-5 lg:px-6 xl:grid-cols-[minmax(0,1fr)_320px]">
+  <section class="card relative overflow-x-auto" aria-labelledby="items-title">
+    <div class="card-header"><h2 id="items-title" class="card-title">Tickets incluidos</h2><span class="ml-auto text-xs text-slate-600">{{ items|length }}</span></div>
+    <table class="table min-w-[620px]">
+      <thead><tr><th>Ticket</th><th>Cerrado</th><th>Categoría</th><th class="text-right">Valor</th></tr></thead>
+      <tbody>
+        {% for i in items %}
+        <tr>
+          <td>
+            {% if i.ticket %}<a href="{% url 'ticket_detail' i.token %}?view=all" class="flex flex-col gap-0.5">{% else %}<span class="flex flex-col gap-0.5">{% endif %}
+              <span class="text-sm font-semibold text-slate-900">{{ i.subject }}</span>
+              <span class="font-mono text-[11px] text-slate-600">{{ i.token }}{% if i.requester %} · {{ i.requester }}{% endif %}</span>
+            {% if i.ticket %}</a>{% else %}</span>{% endif %}
+          </td>
+          <td class="whitespace-nowrap text-slate-700">{{ i.closed_at|date:"d/m/Y" }}</td>
+          <td class="text-slate-700">{{ i.get_category_display }}</td>
+          <td class="text-right font-semibold tabular-nums">{{ i.value|clp }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+      <tfoot>
+        <tr><td colspan="3" class="border-t border-slate-200 px-3 py-3 text-right text-[13px] font-semibold">Total</td><td class="border-t border-slate-200 px-3 py-3 text-right text-base font-bold tabular-nums {% if cobro.status == 'void' %}text-slate-500 line-through{% else %}text-brand-800{% endif %}">{{ cobro.total|clp }}</td></tr>
+      </tfoot>
+    </table>
+  </section>
+
+  <aside class="card flex flex-col gap-4 p-5" aria-label="Datos del cobro">
+    <dl class="flex flex-col gap-3 text-[13px]">
+      <div><dt class="text-xs text-slate-600">Empresa</dt><dd class="mt-0.5 font-semibold"><a href="{% url 'company_list' %}?c={{ cobro.company_id }}" class="hover:text-brand-700">{{ cobro.company.name }}</a></dd></div>
+      <div><dt class="text-xs text-slate-600">Período</dt><dd class="mt-0.5 font-semibold">{{ cobro.period_label }}</dd></div>
+      <div><dt class="text-xs text-slate-600">Emitido</dt><dd class="mt-0.5 font-semibold">{{ cobro.issued_at|date:"d/m/Y H:i" }}{% if cobro.issued_by %} · {{ cobro.issued_by }}{% endif %}</dd></div>
+      {% if cobro.paid_at %}<div><dt class="text-xs text-slate-600">Pagado</dt><dd class="mt-0.5 font-semibold text-emerald-700">{{ cobro.paid_at|date:"d/m/Y H:i" }}</dd></div>{% endif %}
+      {% if cobro.voided_at %}<div><dt class="text-xs text-slate-600">Anulado</dt><dd class="mt-0.5 font-semibold">{{ cobro.voided_at|date:"d/m/Y H:i" }}</dd></div>{% endif %}
+    </dl>
+    {% if cobro.status != "void" %}
+    <form method="post" action="{% url 'cobro_action' cobro.pk %}" class="border-t border-slate-100 pt-4"
+          onsubmit="return confirm('¿Anular {{ cobro.number }}? Sus tickets vuelven a «por cobrar» y el número no se reutiliza.')">
+      {% csrf_token %}<input type="hidden" name="action" value="void" />
+      <button type="submit" class="btn-ghost btn-sm -ml-2 text-red-700 hover:bg-red-50">{% icon "ban" "w-4 h-4" %} Anular cobro</button>
+      <p class="help">Los tickets vuelven a «por cobrar» para incluirlos en otro cobro.</p>
+    </form>
+    {% endif %}
+  </aside>
+</div>
+{% endblock %}

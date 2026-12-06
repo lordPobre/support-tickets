@@ -31,13 +31,11 @@
       <button type="button" onclick="closeSidebar()" class="btn-ghost btn-sm ml-auto lg:hidden" aria-label="Cerrar menú">{% icon "x" "w-5 h-5" %}</button>
     </div>
 
-    <form action="{% url 'ticket_list' %}" method="get" role="search" class="relative">
-      <input type="hidden" name="view" value="all" />
-      <label for="nav-search" class="sr-only">Buscar tickets</label>
-      <span class="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-500">{% icon "search" "w-4 h-4" %}</span>
-      <input id="nav-search" name="q" type="search" value="{{ request.GET.q }}" placeholder="Token, asunto o persona"
-             class="field pl-9" autocomplete="off" />
-    </form>
+    <button type="button" onclick="openPalette()" class="flex min-h-[40px] w-full items-center gap-2 rounded-lg border border-slate-200 bg-white px-2.5 text-left text-[13px] text-slate-600 hover:bg-slate-50" aria-haspopup="dialog" aria-keyshortcuts="Control+K">
+      {% icon "search" "w-4 h-4" %}
+      <span class="flex-1">Buscar o saltar a…</span>
+      <kbd class="kbd">Ctrl K</kbd>
+    </button>
 
     <nav aria-label="Principal" class="flex flex-col gap-0.5">
       <a href="{% url 'dashboard' %}" class="nav-link" {% if un == "dashboard" %}aria-current="page"{% endif %}>
@@ -69,13 +67,20 @@
       <a href="{% url 'ticket_list' %}?view=all" class="nav-link" {% if in_tickets and v == "all" and not s %}aria-current="page"{% endif %}>
         {% icon "file" %} Todos
       </a>
+      <a href="{% url 'ticket_board' %}" class="nav-link" {% if un == "ticket_board" %}aria-current="page"{% endif %}>
+        {% icon "kanban" %} Tablero
+      </a>
     </nav>
 
     <nav aria-label="Cobro" class="flex flex-col gap-0.5">
       <span class="nav-section">Cobro</span>
-      <a href="{% url 'ticket_list' %}?view=unbilled" class="nav-link" {% if in_tickets and v == "unbilled" %}aria-current="page"{% endif %}>
+      <a href="{% url 'cobro_new' %}" class="nav-link" {% if un == "cobro_new" or in_tickets and v == "unbilled" %}aria-current="page"{% endif %}>
         {% icon "receipt" %} Por cobrar
         <span class="ml-auto text-xs font-semibold tabular-nums text-emerald-700">{{ nav.unbilled_total|clp }}</span>
+      </a>
+      <a href="{% url 'cobros_list' %}" class="nav-link" {% if un == "cobros_list" or un == "cobro_detail" %}aria-current="page"{% endif %}>
+        {% icon "file" %} Cobros emitidos
+        {% if nav.cobros_pending %}<span class="ml-auto rounded-full bg-amber-50 px-1.5 text-xs font-semibold text-amber-800" title="Pendientes de pago">{{ nav.cobros_pending }}</span>{% endif %}
       </a>
     </nav>
 
@@ -84,8 +89,8 @@
       <a href="{% url 'inventory_list' %}" class="nav-link" {% if un == "inventory_list" or un == "inventory_detail" or un == "inventory_add" or un == "inventory_edit" %}aria-current="page"{% endif %}>
         {% icon "package" %} Inventario
       </a>
-      <a href="{% url 'admin:tickets_company_changelist' %}" class="nav-link">{% icon "building" %} Empresas</a>
-      <a href="{% url 'admin:index' %}" class="nav-link">{% icon "settings" %} Administración</a>
+      <a href="{% url 'company_list' %}" class="nav-link" {% if un == "company_list" %}aria-current="page"{% endif %}>{% icon "building" %} Empresas</a>
+      <a href="{% url 'app_settings' %}" class="nav-link" {% if un == "app_settings" %}aria-current="page"{% endif %}>{% icon "sliders" %} Configuración</a>
     </nav>
 
     <div class="mt-auto flex items-center gap-2.5 border-t border-slate-200 px-2 pt-3">
@@ -108,6 +113,7 @@
     <header class="sticky top-0 z-20 flex items-center gap-3 border-b border-slate-200 bg-white px-4 py-2.5 lg:hidden">
       <button type="button" onclick="openSidebar()" class="btn-ghost btn-sm" aria-label="Abrir menú">{% icon "menu" "w-5 h-5" %}</button>
       <span class="text-sm font-semibold">SoporteApp</span>
+      <button type="button" onclick="openPalette()" class="btn-ghost btn-sm ml-auto" aria-label="Buscar">{% icon "search" "w-5 h-5" %}</button>
     </header>
 
     {% if messages %}
@@ -125,6 +131,27 @@
     <main id="main" class="min-w-0 flex-1">{% block content %}{% endblock %}</main>
   </div>
 </div>
+
+<!-- ── Ctrl+K: buscar o saltar a ── -->
+<div id="palette" class="fixed inset-0 z-50 hidden items-start justify-center bg-slate-900/40 px-4 pt-[12vh]" onclick="if (event.target === this) closePalette()">
+  <div role="dialog" aria-modal="true" aria-label="Buscar o saltar a" class="w-full max-w-xl overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xl">
+    <div class="flex items-center gap-2 border-b border-slate-200 px-4">
+      <span class="text-slate-500">{% icon "search" "w-5 h-5" %}</span>
+      <label for="palette-input" class="sr-only">Buscar tickets, empresas o equipos</label>
+      <input id="palette-input" type="text" autocomplete="off" spellcheck="false"
+             role="combobox" aria-expanded="true" aria-controls="palette-list" aria-autocomplete="list"
+             placeholder="Token, asunto, persona, empresa o equipo…"
+             class="min-h-[52px] flex-1 border-0 bg-transparent text-[15px] outline-none placeholder:text-slate-500" />
+      <kbd class="kbd">Esc</kbd>
+    </div>
+    <ul id="palette-list" role="listbox" aria-label="Resultados" class="max-h-[50vh] overflow-y-auto p-2"></ul>
+    <p class="flex items-center gap-3 border-t border-slate-100 px-4 py-2 text-xs text-slate-600">
+      <span><kbd class="kbd">↑</kbd> <kbd class="kbd">↓</kbd> moverse</span>
+      <span><kbd class="kbd">Enter</kbd> abrir</span>
+    </p>
+  </div>
+</div>
+{{ palette_links|json_script:"palette-links" }}
 {% endwith %}
 {% endblock layout %}
 
@@ -139,7 +166,93 @@
     document.getElementById('overlay')?.classList.add('hidden');
     document.body.style.overflow = '';
   }
-  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeSidebar(); });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { closeSidebar(); closePalette(); } });
+
+  // ── Paleta Ctrl+K ──
+  const palette = document.getElementById('palette');
+  const pInput = document.getElementById('palette-input');
+  const pList = document.getElementById('palette-list');
+  let pItems = [], pActive = 0, pTimer = null, pSeq = 0;
+  const pLinks = (() => { try { return JSON.parse(document.getElementById('palette-links').textContent) || []; } catch (e) { return []; } })();
+
+  function openPalette() {
+    if (!palette) return;
+    closeSidebar();
+    palette.classList.remove('hidden'); palette.classList.add('flex');
+    pInput.value = ''; renderPalette(pLinks); pInput.focus();
+  }
+  function closePalette() {
+    if (!palette || palette.classList.contains('hidden')) return;
+    palette.classList.add('hidden'); palette.classList.remove('flex');
+  }
+  function renderPalette(items, emptyText) {
+    pItems = items; pActive = 0; pList.replaceChildren();
+    if (!items.length) {
+      const li = document.createElement('li');
+      li.className = 'px-3 py-6 text-center text-sm text-slate-600';
+      li.textContent = emptyText || 'Sin resultados';
+      pList.appendChild(li); return;
+    }
+    items.forEach((it, i) => {
+      const li = document.createElement('li');
+      li.id = 'palette-opt-' + i; li.setAttribute('role', 'option');
+      const a = document.createElement('a');
+      a.href = it.url; a.tabIndex = -1;
+      a.className = 'flex items-center gap-3 rounded-lg px-3 py-2.5';
+      const tag = document.createElement('span');
+      tag.className = 'w-16 flex-shrink-0 text-[11px] font-semibold uppercase tracking-wide text-slate-500';
+      tag.textContent = it.type;
+      const body = document.createElement('span'); body.className = 'flex min-w-0 flex-col';
+      const title = document.createElement('span'); title.className = 'truncate text-sm font-semibold text-slate-900'; title.textContent = it.title;
+      body.appendChild(title);
+      if (it.subtitle) { const sub = document.createElement('span'); sub.className = 'truncate text-xs text-slate-600'; sub.textContent = it.subtitle; body.appendChild(sub); }
+      a.append(tag, body); li.appendChild(a);
+      li.addEventListener('mousemove', () => setActive(i));
+      pList.appendChild(li);
+    });
+    setActive(0);
+  }
+  function setActive(i) {
+    if (!pItems.length) return;
+    pActive = (i + pItems.length) % pItems.length;
+    pList.querySelectorAll('[role=option]').forEach((li, j) => {
+      const on = j === pActive;
+      li.setAttribute('aria-selected', on ? 'true' : 'false');
+      li.firstChild.classList.toggle('bg-brand-50', on);
+    });
+    pInput.setAttribute('aria-activedescendant', 'palette-opt-' + pActive);
+    document.getElementById('palette-opt-' + pActive)?.scrollIntoView({ block: 'nearest' });
+  }
+  pInput?.addEventListener('input', () => {
+    const q = pInput.value.trim();
+    clearTimeout(pTimer);
+    if (q.length < 2) {
+      const ql = q.toLowerCase();
+      renderPalette(pLinks.filter(l => !ql || l.title.toLowerCase().includes(ql)));
+      return;
+    }
+    pTimer = setTimeout(async () => {
+      const seq = ++pSeq;
+      try {
+        const r = await fetch('{% url "quick_search" %}?q=' + encodeURIComponent(q), { headers: { 'x-requested-with': 'XMLHttpRequest' } });
+        const data = await r.json();
+        if (seq !== pSeq) return;  // llegó tarde: ya se escribió otra cosa
+        const ql = q.toLowerCase();
+        renderPalette([...pLinks.filter(l => l.title.toLowerCase().includes(ql)), ...data.results]);
+      } catch (e) { renderPalette([], 'No se pudo buscar. Revisa tu conexión.'); }
+    }, 180);
+  });
+  pInput?.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowDown') { e.preventDefault(); setActive(pActive + 1); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); setActive(pActive - 1); }
+    else if (e.key === 'Enter' && pItems[pActive]) { e.preventDefault(); window.location.href = pItems[pActive].url; }
+  });
+  document.addEventListener('keydown', (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k' && palette) {
+      e.preventDefault();
+      palette.classList.contains('hidden') ? openPalette() : closePalette();
+    }
+  });
 
   // Los avisos de éxito se van solos; los de error quedan hasta cerrarlos.
   setTimeout(() => {
