@@ -7,7 +7,7 @@ from django.contrib.auth.decorators import login_required
 from django.contrib.auth.hashers import make_password
 from django.contrib.auth.views import LoginView
 from django.core.cache import cache
-from django.db.models import Sum, Count, Q
+from django.db.models import Sum, Count, Q, F
 from django.http import HttpResponse
 from django.shortcuts import render, get_object_or_404, redirect
 from django.urls import reverse
@@ -17,7 +17,7 @@ from django.utils.html import format_html
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.utils.text import slugify
 
-from .models import Company, CompanyUser, Ticket, TicketStatus, TicketPriority
+from .models import CannedResponse, Company, CompanyUser, Ticket, TicketStatus, TicketPriority
 from .forms import TicketPublicForm, TicketCommentForm, TicketSearchForm
 from .exports import generate_ticket_pdf, generate_ticket_image
 
@@ -100,6 +100,7 @@ def _filter_tickets(request):
         "date_from": request.GET.get("date_from", "").strip(),
         "date_to":   request.GET.get("date_to", "").strip(),
         "q":         request.GET.get("q", "").strip(),
+        "sla":       request.GET.get("sla", "").strip(),
     }
 
     if filters["company"].isdigit():
@@ -132,7 +133,28 @@ def _filter_tickets(request):
             Q(token__icontains=q) | Q(subject__icontains=q) |
             Q(requester_name__icontains=q) | Q(requester_email__icontains=q)
         )
+
+    # SLA de primera respuesta: solo tickets abiertos que aún no tienen respuesta
+    if filters["sla"] in SLA_FILTERS:
+        pending = tickets.filter(first_response_at__isnull=True).exclude(status__is_closed_state=True)
+        now = timezone.now()
+        if filters["sla"] == "pending":
+            tickets = pending.order_by(F("sla_due_at").asc(nulls_last=True))
+        elif filters["sla"] == "late":
+            tickets = pending.filter(sla_due_at__lt=now).order_by("sla_due_at")
+        elif filters["sla"] == "today":
+            end_of_day = timezone.localtime(now).replace(hour=23, minute=59, second=59, microsecond=0)
+            tickets = pending.filter(sla_due_at__lte=end_of_day).order_by("sla_due_at")
+    else:
+        filters["sla"] = ""
     return tickets, filters
+
+
+SLA_FILTERS = {
+    "pending": "Sin responder",
+    "today":   "Vencen hoy (incluye vencidos)",
+    "late":    "Fuera de SLA",
+}
 
 
 # ─────────────────────────────────────────────────────────────
@@ -184,15 +206,50 @@ def ticket_list(request):
         "statuses": TicketStatus.objects.all(),
         "priorities": TicketPriority.objects.all(),
         "category_choices": Ticket.CATEGORY_CHOICES,
+        "sla_choices": SLA_FILTERS.items(),
         "filters": filters,
     }
     return render(request, "tickets/ticket_list.html", context)
 
 
+def _actor(request):
+    return request.user.get_full_name() or request.user.username
+
+
+def _clp(value):
+    return "sin valor" if value is None else "$ " + f"{int(value):,}".replace(",", ".")
+
+
+def _get_status(status_id):
+    if not str(status_id or "").isdigit():
+        return None
+    return TicketStatus.objects.filter(pk=status_id).first()
+
+
+def apply_status(ticket, status, actor):
+    """
+    Cambia el estado, ajusta closed_at y deja registro. Devuelve True si cambió.
+    No envía emails: quien llama decide (para no mandar dos correos por una acción).
+    """
+    if ticket.status_id == status.pk:
+        return False
+    old_name = ticket.status.name if ticket.status else "sin estado"
+    ticket.status = status
+    if status.is_closed_state:
+        if not ticket.closed_at:
+            ticket.closed_at = timezone.now()
+    else:
+        ticket.closed_at = None  # reabierto: deja de contar como cerrado
+    ticket.save(update_fields=["status", "closed_at"])
+    ticket.log_event("status", f"Estado: {old_name} → {status.name}", actor=actor, is_public=True)
+    return True
+
+
 @login_required
 def ticket_detail(request, token):
-    ticket = get_object_or_404(Ticket, token=token)
+    ticket = get_object_or_404(Ticket.objects.select_related("company", "status", "priority"), token=token)
     comment_form = TicketCommentForm()
+    actor = _actor(request)
 
     if request.method == "POST":
         action = request.POST.get("action")
@@ -202,14 +259,33 @@ def ticket_detail(request, token):
             if comment_form.is_valid():
                 comment = comment_form.save(commit=False)
                 comment.ticket = ticket
-                comment.author_name = request.user.get_full_name() or request.user.username
+                comment.author_name = actor
                 comment.author_email = request.user.email
                 comment.is_staff = True
-                comment.is_internal = request.POST.get("is_internal") == "on"
+                # "mode" viene de las pestañas Responder / Nota interna
+                comment.is_internal = request.POST.get("mode") == "note"
                 comment.save()
+
+                canned_id = request.POST.get("canned_id", "")
+                if canned_id.isdigit():
+                    CannedResponse.objects.filter(pk=canned_id).update(times_used=F("times_used") + 1)
+
+                # "Enviar y marcar Resuelto": responder y cambiar estado en una sola acción
+                new_status = _get_status(request.POST.get("then_status"))
+                changed = bool(new_status) and apply_status(ticket, new_status, actor)
+
                 if not comment.is_internal:
-                    ticket.send_status_update_email("Nueva respuesta de soporte")
-                messages.success(request, "Comentario agregado.")
+                    # Un solo email con el texto de la respuesta (y el estado nuevo, si cambió)
+                    ticket.send_staff_reply_email(comment, new_status=ticket.status if changed else None)
+                    msg = "Respuesta enviada al cliente."
+                elif changed and new_status.notify_client:
+                    ticket.send_status_update_email(new_status.name)
+                    msg = "Nota interna guardada. Se avisó al cliente del cambio de estado."
+                else:
+                    msg = "Nota interna guardada."
+                if changed:
+                    msg += f" Estado: {new_status.name}."
+                messages.success(request, msg)
                 return redirect("ticket_detail", token=token)
 
         elif action == "update_value":
@@ -220,44 +296,82 @@ def ticket_detail(request, token):
                     not parsed.is_finite() or parsed < 0 or parsed >= Decimal("100000000")
                 ):
                     raise InvalidOperation
-                ticket.assigned_value = parsed
-                ticket.save(update_fields=["assigned_value"])
+                if parsed != ticket.assigned_value:
+                    old = ticket.assigned_value
+                    ticket.assigned_value = parsed
+                    ticket.save(update_fields=["assigned_value"])
+                    ticket.log_event("value", f"Valor: {_clp(old)} → {_clp(parsed)}", actor=actor)
                 messages.success(request, "Valor actualizado.")
             except InvalidOperation:
                 messages.error(request, "Valor inválido.")
             return redirect("ticket_detail", token=token)
 
         elif action == "update_status":
-            status_id = request.POST.get("status_id")
-            try:
-                status = TicketStatus.objects.get(pk=status_id)
-                old_status = ticket.status
-                ticket.status = status
-                if status.is_closed_state:
-                    if not ticket.closed_at:
-                        ticket.closed_at = timezone.now()
-                else:
-                    # Reabierto: deja de contar como cerrado (antes quedaba la fecha vieja)
-                    ticket.closed_at = None
-                ticket.save(update_fields=["status", "closed_at"])
-                if old_status != status:
-                    ticket.send_status_update_email(status.name)
-                messages.success(request, f"Estado cambiado a {status.name}.")
-            except (TicketStatus.DoesNotExist, ValueError):
+            status = _get_status(request.POST.get("status_id"))
+            if not status:
                 messages.error(request, "Estado no encontrado.")
+            elif apply_status(ticket, status, actor):
+                if status.notify_client:
+                    ticket.send_status_update_email(status.name)
+                    messages.success(request, f"Estado cambiado a {status.name}. Se avisó al cliente.")
+                else:
+                    messages.success(request, f"Estado cambiado a {status.name}.")
+            return redirect("ticket_detail", token=token)
+
+        elif action == "update_priority":
+            priority_id = request.POST.get("priority_id", "")
+            priority = TicketPriority.objects.filter(pk=priority_id).first() if priority_id.isdigit() else None
+            if not priority:
+                messages.error(request, "Prioridad no encontrada.")
+            elif priority.pk != ticket.priority_id:
+                old_name = ticket.priority.name if ticket.priority else "sin prioridad"
+                ticket.priority = priority
+                ticket.save(update_fields=["priority"])  # save() recalcula el vencimiento del SLA
+                ticket.log_event("priority", f"Prioridad: {old_name} → {priority.name}", actor=actor)
+                messages.success(request, f"Prioridad cambiada a {priority.name}. El SLA se recalculó.")
             return redirect("ticket_detail", token=token)
 
         elif action == "toggle_billed":
             ticket.is_billed = not ticket.is_billed
             ticket.save(update_fields=["is_billed"])
+            ticket.log_event(
+                "billed", "Marcado como facturado" if ticket.is_billed else "Desmarcado como facturado",
+                actor=actor,
+            )
             messages.success(request, "Estado de facturación actualizado.")
             return redirect("ticket_detail", token=token)
 
+    # El textarea vive dentro de la caja del composer (que ya tiene borde y color por modo)
+    comment_form.fields["message"].widget.attrs.update({
+        "class": "w-full px-4 py-3 bg-transparent border-0 rounded-xl text-sm text-slate-800 "
+                 "placeholder-slate-500 resize-y focus:ring-2 focus:ring-brand-500 outline-none",
+        "rows": 4,
+    })
+
+    # Línea de tiempo: comentarios y cambios en orden cronológico
+    timeline = sorted(
+        [{"kind": "comment", "obj": c, "at": c.created_at} for c in ticket.comments.all()]
+        + [{"kind": "event", "obj": e, "at": e.created_at} for e in ticket.events.all()],
+        key=lambda item: item["at"],
+    )
+    canned = [
+        {"id": c.pk, "title": c.title, "body": c.render_for(ticket)}
+        for c in CannedResponse.objects.filter(is_active=True)
+    ]
+    resolved_status = (
+        TicketStatus.objects.filter(slug="resolved").first()
+        or TicketStatus.objects.filter(is_closed_state=True).order_by("order").first()
+    )
+
     context = {
         "ticket": ticket,
+        "sla": ticket.sla_info(),
+        "timeline": timeline,
         "comment_form": comment_form,
         "statuses": TicketStatus.objects.all(),
         "priorities": TicketPriority.objects.all(),
+        "canned_responses": canned,
+        "resolved_status": resolved_status,
     }
     return render(request, "tickets/ticket_detail.html", context)
 
@@ -317,9 +431,8 @@ def _portal_login_url(company, next_path):
 def portal_home(request, company_slug):
     company = get_object_or_404(Company, slug=company_slug, is_active=True)
     portal_user = _get_portal_user(request, company)
-    has_registered_users = company.users.filter(is_active=True).exists()
     search_form = TicketSearchForm()
-    create_form = TicketPublicForm(company=company)
+    create_form = TicketPublicForm(company=company, portal_user=portal_user)
 
     if request.method == "POST":
         action = request.POST.get("action")
@@ -335,17 +448,23 @@ def portal_home(request, company_slug):
                     messages.error(request, "No se encontró un ticket con ese código.")
 
         elif action == "create":
-            data = request.POST.copy()
-            if portal_user:
-                # Con sesión, el ticket queda a nombre de quien entró (no se elige de una lista).
-                data["company_user"] = str(portal_user.pk)
-            create_form = TicketPublicForm(company=company, data=data, files=request.FILES)
+            create_form = TicketPublicForm(
+                company=company, portal_user=portal_user, data=request.POST, files=request.FILES
+            )
             if create_form.is_valid():
                 default_status = TicketStatus.objects.filter(is_closed_state=False).order_by("order").first()
                 ticket = create_form.save(commit=False)
                 ticket.company = company
+                ticket.company_user = portal_user  # solo con sesión; sin sesión queda vacío
                 ticket.status = default_status
+                ticket.priority = create_form.suggested_priority()
                 ticket.save()
+                ticket.log_event(
+                    "created",
+                    f"Creado desde el portal · prioridad sugerida: "
+                    f"{ticket.priority.name if ticket.priority else 'sin prioridad'}",
+                    actor=ticket.requester_name, is_public=True,
+                )
 
                 for f in request.FILES.getlist("attachments"):
                     from .models import TicketAttachment
@@ -376,10 +495,11 @@ def portal_home(request, company_slug):
     context = {
         "company": company,
         "portal_user": portal_user,
-        "has_registered_users": has_registered_users,
         "search_form": search_form,
         "create_form": create_form,
-        "priorities": TicketPriority.objects.all(),
+        "priorities_by_slug": {
+            p.slug: {"name": p.name, "hours": p.sla_hours} for p in TicketPriority.objects.all()
+        },
         "category_meta": CATEGORY_META,
         "history_tickets": history_qs,
         "company_statuses": company_statuses,

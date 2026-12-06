@@ -4,7 +4,11 @@ from django.utils.html import format_html
 from django.db.models import Sum, Count
 from django.http import HttpResponse
 from django.utils import timezone
-from .models import Company, CompanyUser, Ticket, TicketStatus, TicketPriority, TicketAttachment, TicketComment, Equipment
+from django.utils.text import slugify
+from .models import (
+    CannedResponse, Company, CompanyUser, Equipment, Ticket, TicketAttachment,
+    TicketComment, TicketEvent, TicketPriority, TicketStatus,
+)
 
 
 def _generate_billing_pdf(tickets_qs, company_name):
@@ -261,6 +265,18 @@ class TicketCommentInline(admin.TabularInline):
     fields = ("author_name", "author_email", "is_staff", "is_internal", "message", "created_at")
 
 
+class TicketEventInline(admin.TabularInline):
+    model = TicketEvent
+    extra = 0
+    can_delete = False
+    fields = ("created_at", "message", "actor", "is_public")
+    readonly_fields = fields
+    verbose_name_plural = "Historial de cambios"
+
+    def has_add_permission(self, request, obj=None):
+        return False
+
+
 @admin.register(Ticket)
 class TicketAdmin(admin.ModelAdmin):
     list_display = (
@@ -270,22 +286,23 @@ class TicketAdmin(admin.ModelAdmin):
     )
     list_filter = ("category", "status", "priority", "company", "is_billed", "created_at")
     search_fields = ("token", "subject", "requester_name", "requester_email")
-    readonly_fields = ("token", "created_at", "updated_at", "closed_at")
+    readonly_fields = ("token", "created_at", "updated_at", "closed_at", "sla_due_at", "first_response_at")
     date_hierarchy = "created_at"
-    inlines = [TicketAttachmentInline, TicketCommentInline]
+    inlines = [TicketAttachmentInline, TicketCommentInline, TicketEventInline]
     save_on_top = True
     actions = ["generar_cobro_pdf"]
 
     @admin.action(description="📄 Generar PDF de cobro para los tickets seleccionados")
     def generar_cobro_pdf(self, request, queryset):
-        # Detectar empresa(s) en la selección
-        companies = queryset.values_list("company__name", flat=True).distinct()
-        if companies.count() > 1:
+        # Detectar empresa(s) en la selección. order_by() vacío: si no, el orden
+        # del admin entra al DISTINCT y cuenta un nombre por ticket.
+        companies = list(queryset.order_by().values_list("company__name", flat=True).distinct())
+        if len(companies) > 1:
             company_name = "Varias empresas"
             filename_slug = "cobro_multiple"
         else:
-            company_name = companies.first() or "Sin empresa"
-            filename_slug = company_name.lower().replace(" ", "_")
+            company_name = companies[0] if companies else "Sin empresa"
+            filename_slug = slugify(company_name).replace("-", "_") or "cobro"
 
         pdf_bytes = _generate_billing_pdf(queryset, company_name)
 
@@ -305,7 +322,10 @@ class TicketAdmin(admin.ModelAdmin):
             "fields": ("requester_name", "requester_email")
         }),
         ("Clasificación", {
-            "fields": ("category", "status", "priority")
+            "fields": ("category", "status", "priority", "impact_work", "impact_scope")
+        }),
+        ("SLA de primera respuesta", {
+            "fields": ("sla_due_at", "first_response_at"),
         }),
         ("Facturación", {
             "fields": ("assigned_value", "is_billed"),
@@ -373,24 +393,38 @@ class TicketAdmin(admin.ModelAdmin):
         return format_html('<span style="color:#9CA3AF;">Sin asignar</span>')
 
     def save_model(self, request, obj, form, change):
-        old_status = None
-        if change:
-            try:
-                old_obj = Ticket.objects.get(pk=obj.pk)
-                old_status = old_obj.status
-            except Ticket.DoesNotExist:
-                pass
+        actor = request.user.get_full_name() or request.user.username
+        old = Ticket.objects.select_related("status", "priority").filter(pk=obj.pk).first() if change else None
+
+        if old and obj.status_id != old.status_id and obj.status:
+            # Mismas reglas que el panel: closed_at al cerrar, se limpia al reabrir
+            if obj.status.is_closed_state:
+                obj.closed_at = obj.closed_at or timezone.now()
+            else:
+                obj.closed_at = None
+
         super().save_model(request, obj, form, change)
+
         if not change:
+            obj.log_event("created", "Creado desde el admin", actor=actor, is_public=True)
             obj.send_confirmation_email()
-        elif old_status != obj.status and obj.status:
-            obj.send_status_update_email(obj.status.name)
+            return
+
+        if obj.status_id != old.status_id and obj.status:
+            old_name = old.status.name if old.status else "sin estado"
+            obj.log_event("status", f"Estado: {old_name} → {obj.status.name}", actor=actor, is_public=True)
+            if obj.status.notify_client:
+                obj.send_status_update_email(obj.status.name)
+        if obj.priority_id != old.priority_id:
+            old_name = old.priority.name if old.priority else "sin prioridad"
+            new_name = obj.priority.name if obj.priority else "sin prioridad"
+            obj.log_event("priority", f"Prioridad: {old_name} → {new_name}", actor=actor)
 
 
 @admin.register(TicketStatus)
 class TicketStatusAdmin(admin.ModelAdmin):
-    list_display = ("name", "slug", "color_preview", "order", "is_closed_state")
-    list_editable = ("order", "is_closed_state")
+    list_display = ("name", "slug", "color_preview", "order", "is_closed_state", "notify_client")
+    list_editable = ("order", "is_closed_state", "notify_client")
     prepopulated_fields = {"slug": ("name",)}
 
     @admin.display(description="Color")
@@ -420,6 +454,14 @@ class TicketPriorityAdmin(admin.ModelAdmin):
 admin.site.site_header = "Soporte — Panel de Control"
 admin.site.site_title = "Support Admin"
 admin.site.index_title = "Gestión de Tickets"
+
+
+@admin.register(CannedResponse)
+class CannedResponseAdmin(admin.ModelAdmin):
+    list_display = ("title", "is_active", "times_used", "created_at")
+    list_editable = ("is_active",)
+    search_fields = ("title", "body")
+    readonly_fields = ("times_used", "created_at")
 
 
 @admin.register(Equipment)

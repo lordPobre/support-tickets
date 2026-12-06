@@ -45,12 +45,16 @@ class TicketPublicForm(forms.ModelForm):
 
     class Meta:
         model = Ticket
+        # Sin company_user ni priority: la lista pública de usuarios exponía los
+        # nombres del personal y permitía crear tickets a nombre de otro; la
+        # prioridad ahora la sugiere el impacto y la confirma soporte.
         fields = [
-            "company_user", "requester_name", "requester_email",
-            "category", "priority", "subject", "description",
+            "requester_name", "requester_email",
+            "category", "impact_work", "impact_scope", "subject", "description",
         ]
         widgets = {
-            "company_user": forms.Select(attrs={"class": SELECT_CLASS}),
+            "impact_work": forms.RadioSelect,
+            "impact_scope": forms.RadioSelect,
             "requester_name": forms.TextInput(attrs={
                 "placeholder": "Tu nombre completo",
                 "class": INPUT_CLASS,
@@ -61,7 +65,6 @@ class TicketPublicForm(forms.ModelForm):
             }),
             # category is rendered manually as card buttons in template
             "category": forms.HiddenInput(),
-            "priority": forms.Select(attrs={"class": SELECT_CLASS}),
             "subject": forms.TextInput(attrs={
                 "placeholder": "Resumen breve del problema",
                 "class": INPUT_CLASS,
@@ -73,54 +76,48 @@ class TicketPublicForm(forms.ModelForm):
             }),
         }
         labels = {
-            "company_user": "¿Quién eres?",
             "requester_name": "Tu nombre",
             "requester_email": "Tu email",
             "category": "Tipo de soporte",
-            "priority": "Prioridad",
+            "impact_work": "¿Puedes seguir trabajando?",
+            "impact_scope": "¿A quién afecta?",
             "subject": "Asunto",
             "description": "Descripción del problema",
         }
 
-    def __init__(self, company=None, *args, **kwargs):
+    def __init__(self, company=None, portal_user=None, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        if company:
-            users_qs = CompanyUser.objects.filter(company=company, is_active=True)
-            self.fields["company_user"].queryset = users_qs
-            if users_qs.exists():
-                self.fields["company_user"].empty_label = "— Selecciona tu nombre —"
-            else:
-                # No registered users: hide selector, show free-text fields
-                self.fields["company_user"].widget = forms.HiddenInput()
-                self.fields["company_user"].required = False
-        else:
-            self.fields["company_user"].widget = forms.HiddenInput()
-            self.fields["company_user"].required = False
+        self.company = company
+        self.portal_user = portal_user
 
-        self.fields["requester_name"].required = False
-        self.fields["requester_email"].required = False
-        self.fields["priority"].required = False
+        for name in ("impact_work", "impact_scope"):
+            field = self.fields[name]
+            field.required = True
+            field.choices = [c for c in field.choices if c[0]]  # sin la opción vacía "------"
+
+        if portal_user:
+            # Con sesión, nombre y email salen de la cuenta (no se pueden suplantar).
+            self.fields["requester_name"].required = False
+            self.fields["requester_email"].required = False
 
     def clean(self):
         cleaned = super().clean()
-        company_user = cleaned.get("company_user")
-        name = cleaned.get("requester_name", "").strip()
-        email = cleaned.get("requester_email", "").strip()
-
-        if company_user:
-            # Auto-fill from registered user
-            cleaned["requester_name"] = company_user.name
-            cleaned["requester_email"] = company_user.email
-        else:
-            if not name:
-                self.add_error("requester_name", "Este campo es obligatorio.")
-            if not email:
-                self.add_error("requester_email", "Este campo es obligatorio.")
+        if self.portal_user:
+            cleaned["requester_name"] = self.portal_user.name
+            cleaned["requester_email"] = self.portal_user.email
 
         if not cleaned.get("category"):
             self.add_error("category", "Selecciona el tipo de soporte.")
 
         return cleaned
+
+    def suggested_priority(self):
+        """TicketPriority sugerida por el impacto, o None si no existe ese slug."""
+        from .models import TicketPriority
+        slug = Ticket.priority_slug_for_impact(
+            self.cleaned_data.get("impact_work"), self.cleaned_data.get("impact_scope")
+        )
+        return TicketPriority.objects.filter(slug=slug).first() if slug else None
 
 
 class TicketCommentForm(forms.ModelForm):

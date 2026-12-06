@@ -5,10 +5,10 @@
 <div class="px-4 lg:px-8 py-4 lg:py-6">
 
   <!-- Header -->
-  <div class="flex items-start justify-between mb-6">
+  <div class="flex flex-wrap items-start justify-between gap-4 mb-6">
     <div>
-      <div class="flex items-center gap-3 mb-2">
-        <a href="{% url 'ticket_list' %}" class="text-slate-400 hover:text-slate-600 transition">
+      <div class="flex flex-wrap items-center gap-3 mb-2">
+        <a href="{% url 'ticket_list' %}" class="text-slate-400 hover:text-slate-600 transition" aria-label="Volver a la lista">
           <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7" /></svg>
         </a>
         <code class="font-mono font-bold text-brand-600 bg-brand-50 px-3 py-1 rounded-lg text-sm">{{ ticket.token }}</code>
@@ -25,12 +25,12 @@
         {% if ticket.priority %}
         <span class="text-sm px-3 py-1 rounded-full text-white font-medium" style="background-color: {{ ticket.priority.color }}">{{ ticket.priority.name }}</span>
         {% endif %}
+        <span class="text-sm px-3 py-1 rounded-full font-semibold {{ sla.classes }}" title="SLA de primera respuesta">{{ sla.label }}</span>
       </div>
       <h1 class="text-xl font-bold text-slate-900">{{ ticket.subject }}</h1>
       <p class="text-slate-500 text-sm mt-1">{{ ticket.company.name }} · {{ ticket.requester_name }} · {{ ticket.created_at|date:"d/m/Y H:i" }}</p>
     </div>
     <div class="flex items-center gap-2">
-      <!-- Portal link -->
       <a href="{% url 'portal_ticket' ticket.company.slug ticket.token %}" target="_blank"
         class="px-3 py-2 text-sm text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-lg transition flex items-center gap-2">
         <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" /></svg>
@@ -38,12 +38,12 @@
       </a>
       {% if ticket.status.is_closed_state %}
       <a href="{% url 'ticket_pdf' ticket.token %}"
-        class="px-3 py-2 text-sm text-white bg-red-500 hover:bg-red-600 rounded-lg transition flex items-center gap-2">
+        class="px-3 py-2 text-sm text-white bg-red-600 hover:bg-red-700 rounded-lg transition flex items-center gap-2">
         <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" /></svg>
         PDF
       </a>
       <a href="{% url 'ticket_image' ticket.token %}"
-        class="px-3 py-2 text-sm text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg transition flex items-center gap-2">
+        class="px-3 py-2 text-sm text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg transition flex items-center gap-2">
         <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" /></svg>
         Imagen
       </a>
@@ -53,7 +53,7 @@
 
   <div class="grid grid-cols-1 lg:grid-cols-3 gap-4 lg:gap-6">
 
-    <!-- Main: description + comments -->
+    <!-- Main: description + timeline -->
     <div class="lg:col-span-2 space-y-5">
 
       <!-- Description -->
@@ -63,7 +63,7 @@
 
         {% if ticket.attachments.exists %}
         <div class="mt-5 pt-5 border-t border-slate-100">
-          <h3 class="text-xs font-semibold text-slate-400 uppercase tracking-wider mb-3">Adjuntos</h3>
+          <h3 class="text-xs font-semibold text-slate-500 uppercase tracking-wider mb-3">Adjuntos</h3>
           <div class="flex flex-wrap gap-2">
             {% for attachment in ticket.attachments.all %}
             <a href="{{ attachment.file.url }}" target="_blank"
@@ -77,56 +77,97 @@
         {% endif %}
       </div>
 
-      <!-- Comments -->
+      <!-- Timeline: conversación + cambios -->
       <div class="bg-white rounded-2xl shadow-sm border border-slate-100 overflow-hidden">
         <div class="px-6 py-4 border-b border-slate-100">
-          <h2 class="text-sm font-semibold text-slate-500 uppercase tracking-wider">Conversación</h2>
+          <h2 class="text-sm font-semibold text-slate-500 uppercase tracking-wider">Conversación e historial</h2>
         </div>
         <div class="divide-y divide-slate-50">
-          {% for comment in ticket.comments.all %}
-          <div class="px-6 py-5 {% if comment.is_internal %}bg-amber-50 border-l-4 border-amber-300{% endif %}">
-            <div class="flex items-start justify-between mb-2">
-              <div class="flex items-center gap-2">
-                <div class="w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold
-                  {% if comment.is_staff %}bg-brand-600 text-white{% else %}bg-slate-200 text-slate-600{% endif %}">
-                  {{ comment.author_name|first|upper }}
-                </div>
-                <span class="text-sm font-semibold text-slate-800">{{ comment.author_name }}</span>
-                {% if comment.is_staff %}
-                <span class="text-xs bg-brand-50 text-brand-600 px-2 py-0.5 rounded-full font-medium">Staff</span>
-                {% endif %}
-                {% if comment.is_internal %}
-                <span class="text-xs bg-amber-100 text-amber-700 px-2 py-0.5 rounded-full font-medium">Nota interna</span>
-                {% endif %}
-              </div>
-              <span class="text-xs text-slate-400">{{ comment.created_at|date:"d/m/Y H:i" }}</span>
+          {% for item in timeline %}
+            {% if item.kind == "event" %}
+            <div class="px-6 py-2.5 flex items-center gap-2 text-xs text-slate-500">
+              <span class="w-1.5 h-1.5 rounded-full bg-slate-300 flex-shrink-0"></span>
+              <span>{{ item.obj.message }}{% if item.obj.actor %} · {{ item.obj.actor }}{% endif %}</span>
+              <span class="ml-auto whitespace-nowrap">{{ item.obj.created_at|date:"d/m/Y H:i" }}</span>
             </div>
-            <p class="text-slate-700 text-sm whitespace-pre-wrap pl-9">{{ comment.message }}</p>
-          </div>
+            {% else %}
+            {% with comment=item.obj %}
+            <div class="px-6 py-5 {% if comment.is_internal %}bg-amber-50{% endif %}">
+              <div class="flex items-start justify-between mb-2">
+                <div class="flex items-center gap-2">
+                  <div class="w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold
+                    {% if comment.is_staff %}bg-brand-600 text-white{% else %}bg-slate-200 text-slate-700{% endif %}">
+                    {{ comment.author_name|first|upper }}
+                  </div>
+                  <span class="text-sm font-semibold text-slate-800">{{ comment.author_name }}</span>
+                  {% if comment.is_staff %}
+                  <span class="text-xs bg-brand-50 text-brand-700 px-2 py-0.5 rounded-full font-medium">Soporte</span>
+                  {% else %}
+                  <span class="text-xs bg-slate-100 text-slate-700 px-2 py-0.5 rounded-full font-medium">Cliente</span>
+                  {% endif %}
+                  {% if comment.is_internal %}
+                  <span class="text-xs bg-amber-100 text-amber-800 px-2 py-0.5 rounded-full font-medium">Nota interna</span>
+                  {% endif %}
+                </div>
+                <span class="text-xs text-slate-500">{{ comment.created_at|date:"d/m/Y H:i" }}</span>
+              </div>
+              <p class="text-slate-700 text-sm whitespace-pre-wrap pl-9">{{ comment.message }}</p>
+            </div>
+            {% endwith %}
+            {% endif %}
           {% empty %}
-          <div class="px-6 py-8 text-center text-slate-400 text-sm">No hay comentarios aún.</div>
+          <div class="px-6 py-8 text-center text-slate-500 text-sm">No hay comentarios aún.</div>
           {% endfor %}
         </div>
 
-        <!-- Add comment form -->
-        <div class="px-6 py-5 border-t border-slate-100 bg-slate-50">
-          <form method="post">
-            {% csrf_token %}
-            <input type="hidden" name="action" value="comment" />
-            <div class="mb-3">
-              {{ comment_form.message }}
+        <!-- Composer: Responder / Nota interna -->
+        <form method="post" id="composer" class="border-t border-slate-100">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="comment" />
+          <input type="hidden" name="canned_id" id="canned-id" value="" />
+
+          <div class="px-6 pt-4 flex flex-wrap items-center gap-2" role="radiogroup" aria-label="Tipo de mensaje">
+            <label class="mode-tab cursor-pointer px-3 py-1.5 rounded-lg text-sm font-semibold" data-mode="reply">
+              <input type="radio" name="mode" value="reply" class="sr-only" checked /> Responder al cliente
+            </label>
+            <label class="mode-tab cursor-pointer px-3 py-1.5 rounded-lg text-sm font-semibold" data-mode="note">
+              <input type="radio" name="mode" value="note" class="sr-only" /> Nota interna
+            </label>
+
+            {% if canned_responses %}
+            <div class="ml-auto">
+              <label for="canned-select" class="sr-only">Respuestas guardadas</label>
+              <select id="canned-select" class="px-3 py-1.5 text-sm rounded-lg border border-slate-200 bg-white text-slate-700">
+                <option value="">Respuestas guardadas…</option>
+                {% for c in canned_responses %}
+                <option value="{{ c.id }}">{{ c.title }}</option>
+                {% endfor %}
+              </select>
+              {{ canned_responses|json_script:"canned-data" }}
             </div>
-            <div class="flex items-center justify-between">
-              <label class="flex items-center gap-2 text-sm text-slate-600 cursor-pointer">
-                <input type="checkbox" name="is_internal" class="w-4 h-4 text-brand-600 rounded border-slate-300" />
-                Nota interna (no visible al cliente)
-              </label>
-              <button type="submit" class="px-4 py-2 bg-brand-600 text-white text-sm font-medium rounded-lg hover:bg-brand-700 transition">
-                Enviar respuesta
-              </button>
+            {% endif %}
+          </div>
+
+          <div id="composer-box" class="mx-6 mt-3 mb-5 rounded-xl border transition">
+            <label for="{{ comment_form.message.id_for_label }}" class="sr-only">Mensaje</label>
+            {{ comment_form.message }}
+            <div class="flex flex-wrap items-center gap-2 px-3 pb-3">
+              <span id="composer-hint" class="text-xs"></span>
+              <div class="ml-auto flex flex-wrap gap-2">
+                {% if resolved_status and ticket.status_id != resolved_status.pk %}
+                <button type="submit" name="then_status" value="{{ resolved_status.pk }}"
+                  class="px-4 py-2 text-sm font-semibold rounded-lg border border-brand-500 text-brand-700 bg-white hover:bg-brand-50 transition">
+                  Enviar y marcar {{ resolved_status.name|lower }}
+                </button>
+                {% endif %}
+                <button type="submit" id="composer-submit"
+                  class="px-4 py-2 text-sm font-semibold rounded-lg text-white transition">
+                  Enviar respuesta
+                </button>
+              </div>
             </div>
-          </form>
-        </div>
+          </div>
+        </form>
       </div>
     </div>
 
@@ -135,7 +176,8 @@
 
       <!-- Change status -->
       <div class="bg-white rounded-2xl shadow-sm border border-slate-100 p-5">
-        <h3 class="text-sm font-semibold text-slate-500 uppercase tracking-wider mb-3">Cambiar Estado</h3>
+        <h3 class="text-sm font-semibold text-slate-500 uppercase tracking-wider mb-1">Cambiar estado</h3>
+        <p class="text-xs text-slate-500 mb-3">Los marcados con email avisan al cliente.</p>
         <div class="space-y-2">
           {% for status in statuses %}
           <form method="post">
@@ -145,11 +187,35 @@
             <button type="submit" class="w-full flex items-center gap-3 px-3 py-2 rounded-lg text-sm hover:bg-slate-50 transition text-left
               {% if ticket.status.pk == status.pk %}ring-2 ring-offset-1 ring-brand-400 bg-slate-50{% endif %}">
               <span class="w-3 h-3 rounded-full flex-shrink-0" style="background-color: {{ status.color }}"></span>
-              {{ status.name }}
+              <span class="flex-1">{{ status.name }}</span>
+              {% if status.notify_client %}<span class="text-xs text-slate-500">email</span>{% endif %}
             </button>
           </form>
           {% endfor %}
         </div>
+      </div>
+
+      <!-- Priority -->
+      <div class="bg-white rounded-2xl shadow-sm border border-slate-100 p-5">
+        <h3 class="text-sm font-semibold text-slate-500 uppercase tracking-wider mb-3">Prioridad</h3>
+        {% if ticket.impact_work or ticket.impact_scope %}
+        <p class="text-xs text-slate-600 mb-3 leading-relaxed">
+          El cliente reportó: <strong>{{ ticket.get_impact_work_display|default:"—" }}</strong>
+          · <strong>{{ ticket.get_impact_scope_display|default:"—" }}</strong>
+        </p>
+        {% endif %}
+        <form method="post" class="flex gap-2">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="update_priority" />
+          <label for="priority-select" class="sr-only">Prioridad</label>
+          <select id="priority-select" name="priority_id" class="flex-1 px-3 py-2 text-sm rounded-lg border border-slate-200 bg-white">
+            {% if not ticket.priority %}<option value="">Sin prioridad</option>{% endif %}
+            {% for p in priorities %}
+            <option value="{{ p.pk }}" {% if ticket.priority_id == p.pk %}selected{% endif %}>{{ p.name }} · {{ p.sla_hours }} h</option>
+            {% endfor %}
+          </select>
+          <button type="submit" class="px-3 py-2 bg-slate-800 text-white text-sm font-medium rounded-lg hover:bg-slate-900 transition">Guardar</button>
+        </form>
       </div>
 
       <!-- Assign value -->
@@ -159,10 +225,10 @@
           {% csrf_token %}
           <input type="hidden" name="action" value="update_value" />
           <div>
-            <label class="block text-xs text-slate-400 mb-1">Monto (CLP)</label>
+            <label for="assigned-value" class="block text-xs text-slate-500 mb-1">Monto (CLP)</label>
             <div class="relative">
-              <span class="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-sm">$</span>
-              <input type="number" name="assigned_value" value="{{ ticket.assigned_value|default:'' }}" min="0" step="500"
+              <span class="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 text-sm">$</span>
+              <input id="assigned-value" type="number" name="assigned_value" value="{{ ticket.assigned_value|default:'' }}" min="0" step="500"
                 placeholder="0"
                 class="w-full pl-7 pr-3 py-2 text-sm rounded-lg border border-slate-200 focus:ring-2 focus:ring-brand-500 focus:border-transparent outline-none" />
             </div>
@@ -178,7 +244,7 @@
             {% csrf_token %}
             <input type="hidden" name="action" value="toggle_billed" />
             <button type="submit" class="w-full flex items-center justify-center gap-2 py-2 text-sm font-medium rounded-lg transition
-              {% if ticket.is_billed %}bg-emerald-50 text-emerald-700 hover:bg-emerald-100{% else %}bg-slate-100 text-slate-600 hover:bg-slate-200{% endif %}">
+              {% if ticket.is_billed %}bg-emerald-50 text-emerald-700 hover:bg-emerald-100{% else %}bg-slate-100 text-slate-700 hover:bg-slate-200{% endif %}">
               {% if ticket.is_billed %}
               <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
               Marcado como facturado
@@ -195,31 +261,104 @@
       <div class="bg-white rounded-2xl shadow-sm border border-slate-100 p-5 text-sm space-y-3">
         <h3 class="text-sm font-semibold text-slate-500 uppercase tracking-wider">Información</h3>
         <div>
-          <span class="text-slate-400 text-xs">Empresa</span>
+          <span class="text-slate-500 text-xs">Empresa</span>
           <p class="font-medium text-slate-800">{{ ticket.company.name }}</p>
         </div>
         <div>
-          <span class="text-slate-400 text-xs">Solicitante</span>
+          <span class="text-slate-500 text-xs">Solicitante</span>
           <p class="font-medium text-slate-800">{{ ticket.requester_name }}</p>
           <p class="text-slate-500 text-xs">{{ ticket.requester_email }}</p>
         </div>
         <div>
-          <span class="text-slate-400 text-xs">Creado</span>
+          <span class="text-slate-500 text-xs">Creado</span>
           <p class="font-medium text-slate-800">{{ ticket.created_at|date:"d/m/Y H:i" }}</p>
+        </div>
+        <div>
+          <span class="text-slate-500 text-xs">Primera respuesta</span>
+          {% if ticket.first_response_at %}
+          <p class="font-medium text-slate-800">{{ ticket.first_response_at|date:"d/m/Y H:i" }}</p>
+          {% elif ticket.sla_due_at %}
+          <p class="font-medium text-slate-800">Vence {{ ticket.sla_due_at|date:"d/m/Y H:i" }}</p>
+          {% else %}
+          <p class="font-medium text-slate-800">—</p>
+          {% endif %}
         </div>
         {% if ticket.closed_at %}
         <div>
-          <span class="text-slate-400 text-xs">Cerrado</span>
+          <span class="text-slate-500 text-xs">Cerrado</span>
           <p class="font-medium text-slate-800">{{ ticket.closed_at|date:"d/m/Y H:i" }}</p>
         </div>
         {% endif %}
         <div>
-          <span class="text-slate-400 text-xs">URL Portal Cliente</span>
-          <p class="font-mono text-xs text-brand-600 break-all mt-1">/portal/{{ ticket.company.slug }}/ticket/{{ ticket.token }}/</p>
+          <span class="text-slate-500 text-xs">URL Portal Cliente</span>
+          <p class="font-mono text-xs text-brand-700 break-all mt-1">/portal/{{ ticket.company.slug }}/ticket/{{ ticket.token }}/</p>
         </div>
       </div>
 
     </div>
   </div>
 </div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+(function () {
+  const form = document.getElementById('composer');
+  if (!form) return;
+  const box = document.getElementById('composer-box');
+  const hint = document.getElementById('composer-hint');
+  const submit = document.getElementById('composer-submit');
+  const textarea = form.querySelector('textarea');
+
+  const MODES = {
+    reply: {
+      box: ['bg-white', 'border-slate-300'], tab: ['bg-brand-50', 'text-brand-700'],
+      btn: ['bg-brand-600', 'hover:bg-brand-700'], label: 'Enviar respuesta',
+      hint: 'El cliente recibe esta respuesta por email.', hintClass: 'text-slate-500',
+      placeholder: 'Escribe tu respuesta al cliente…',
+    },
+    note: {
+      box: ['bg-amber-50', 'border-amber-300'], tab: ['bg-amber-100', 'text-amber-800'],
+      btn: ['bg-amber-700', 'hover:bg-amber-800'], label: 'Guardar nota interna',
+      hint: 'Solo la ves tú. No se envía al cliente.', hintClass: 'text-amber-800',
+      placeholder: 'Nota interna: diagnóstico, pasos, pendientes…',
+    },
+  };
+  const ALL = (k) => Object.values(MODES).flatMap(m => m[k]);
+
+  function apply() {
+    const mode = form.querySelector('input[name="mode"]:checked').value;
+    const m = MODES[mode];
+    box.classList.remove(...ALL('box')); box.classList.add(...m.box);
+    submit.classList.remove(...ALL('btn')); submit.classList.add(...m.btn);
+    submit.textContent = m.label;
+    hint.textContent = m.hint;
+    hint.classList.remove(...ALL('hintClass')); hint.classList.add(m.hintClass);
+    if (textarea) textarea.placeholder = m.placeholder;
+    form.querySelectorAll('.mode-tab').forEach(t => {
+      const on = t.dataset.mode === mode;
+      t.classList.remove(...ALL('tab'), 'text-slate-500');
+      if (on) { t.classList.add(...m.tab); } else { t.classList.add('text-slate-500'); }
+      t.setAttribute('aria-checked', on ? 'true' : 'false');
+    });
+  }
+  form.querySelectorAll('input[name="mode"]').forEach(r => r.addEventListener('change', apply));
+  apply();
+
+  // Respuestas guardadas: inserta el texto (con las variables ya reemplazadas)
+  const select = document.getElementById('canned-select');
+  const dataEl = document.getElementById('canned-data');
+  if (select && dataEl && textarea) {
+    const items = JSON.parse(dataEl.textContent);
+    select.addEventListener('change', () => {
+      const item = items.find(i => String(i.id) === select.value);
+      if (!item) return;
+      textarea.value = textarea.value.trim() ? textarea.value.trimEnd() + '\n\n' + item.body : item.body;
+      document.getElementById('canned-id').value = item.id;
+      select.value = '';
+      textarea.focus();
+    });
+  }
+})();
+</script>
 {% endblock %}

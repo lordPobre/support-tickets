@@ -124,15 +124,11 @@
             <p class="text-sm text-slate-700">
               Creando el ticket como <strong>{{ portal_user.name }}</strong> ({{ portal_user.email }}).
             </p>
-            {% elif has_registered_users %}
-            <div>
-              <label class="block text-sm font-medium text-slate-600 mb-1.5">Selecciona tu nombre</label>
-              {{ create_form.company_user }}
-              {% if create_form.company_user.errors %}
-              <p class="text-red-500 text-xs mt-1">{{ create_form.company_user.errors.0 }}</p>
-              {% endif %}
-            </div>
             {% else %}
+            <p class="text-xs text-slate-500 mb-3">
+              ¿Tienes cuenta? <a href="{% url 'portal_login' company.slug %}" class="text-indigo-700 font-medium hover:underline">Inicia sesión</a>
+              y el ticket quedará en tu historial.
+            </p>
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label class="block text-sm font-medium text-slate-600 mb-1.5">Tu nombre *</label>
@@ -190,10 +186,34 @@
                 <p class="text-red-500 text-xs mt-1">{{ create_form.description.errors.0 }}</p>
                 {% endif %}
               </div>
-              <div>
-                <label class="block text-sm font-medium text-slate-600 mb-1.5">Prioridad</label>
-                {{ create_form.priority }}
-              </div>
+              <fieldset>
+                <legend class="block text-sm font-medium text-slate-600 mb-1.5">¿Puedes seguir trabajando? *</legend>
+                <div class="flex flex-wrap gap-2">
+                  {% for radio in create_form.impact_work %}
+                  <label class="impact-pill inline-flex items-center gap-2 px-3 py-2 rounded-full border border-slate-200 text-sm text-slate-700 cursor-pointer hover:border-indigo-300">
+                    {{ radio.tag }} {{ radio.choice_label }}
+                  </label>
+                  {% endfor %}
+                </div>
+                {% if create_form.impact_work.errors %}
+                <p class="text-red-600 text-xs mt-1">{{ create_form.impact_work.errors.0 }}</p>
+                {% endif %}
+              </fieldset>
+              <fieldset>
+                <legend class="block text-sm font-medium text-slate-600 mb-1.5">¿A quién afecta? *</legend>
+                <div class="flex flex-wrap gap-2">
+                  {% for radio in create_form.impact_scope %}
+                  <label class="impact-pill inline-flex items-center gap-2 px-3 py-2 rounded-full border border-slate-200 text-sm text-slate-700 cursor-pointer hover:border-indigo-300">
+                    {{ radio.tag }} {{ radio.choice_label }}
+                  </label>
+                  {% endfor %}
+                </div>
+                {% if create_form.impact_scope.errors %}
+                <p class="text-red-600 text-xs mt-1">{{ create_form.impact_scope.errors.0 }}</p>
+                {% endif %}
+              </fieldset>
+              <p id="priority-estimate" role="status" class="hidden text-sm px-3 py-2 rounded-lg bg-indigo-50 text-indigo-900"></p>
+              {{ priorities_by_slug|json_script:"priorities-data" }}
             </div>
           </div>
 
@@ -398,6 +418,36 @@ document.getElementById('file-upload')?.addEventListener('change', function() {
     list.innerHTML += `<div class="text-xs text-slate-500 flex items-center gap-1">📎 ${f.name}</div>`;
   });
 });
+
+// ── Prioridad estimada según el impacto (misma regla que Ticket.priority_slug_for_impact) ──
+(function () {
+  const box = document.getElementById('priority-estimate');
+  const dataEl = document.getElementById('priorities-data');
+  if (!box || !dataEl) return;
+  const priorities = JSON.parse(dataEl.textContent);
+  function slugFor(work, scope) {
+    if (work === 'no') return scope === 'all' ? 'critical' : 'high';
+    if (work === 'hard') return scope === 'me' ? 'medium' : 'high';
+    if (work === 'yes') return scope === 'all' ? 'medium' : 'low';
+    return null;
+  }
+  function update() {
+    const work = document.querySelector('input[name="impact_work"]:checked');
+    const scope = document.querySelector('input[name="impact_scope"]:checked');
+    document.querySelectorAll('.impact-pill').forEach(l => {
+      const on = l.querySelector('input').checked;
+      l.classList.toggle('border-indigo-500', on);
+      l.classList.toggle('bg-indigo-50', on);
+    });
+    if (!work || !scope) { box.classList.add('hidden'); return; }
+    const p = priorities[slugFor(work.value, scope.value)];
+    if (!p) { box.classList.add('hidden'); return; }
+    box.textContent = `Prioridad estimada: ${p.name}. Te respondemos en menos de ${p.hours} horas. Soporte la confirma al revisar tu caso.`;
+    box.classList.remove('hidden');
+  }
+  document.querySelectorAll('input[name="impact_work"], input[name="impact_scope"]').forEach(i => i.addEventListener('change', update));
+  update();
+})();
 
 // Auto-dismiss messages
 setTimeout(() => {

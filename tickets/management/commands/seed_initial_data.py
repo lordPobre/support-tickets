@@ -8,11 +8,11 @@ class Command(BaseCommand):
     def handle(self, *args, **kwargs):
         # Statuses
         statuses = [
-            {"name": "Abierto", "slug": "open", "color": "#3B82F6", "order": 1, "is_closed_state": False},
-            {"name": "En Progreso", "slug": "in-progress", "color": "#F59E0B", "order": 2, "is_closed_state": False},
-            {"name": "Esperando Cliente", "slug": "waiting-client", "color": "#8B5CF6", "order": 3, "is_closed_state": False},
-            {"name": "Resuelto", "slug": "resolved", "color": "#10B981", "order": 4, "is_closed_state": True},
-            {"name": "Cerrado", "slug": "closed", "color": "#6B7280", "order": 5, "is_closed_state": True},
+            {"name": "Abierto", "slug": "open", "color": "#3B82F6", "order": 1, "is_closed_state": False, "notify_client": False},
+            {"name": "En Progreso", "slug": "in-progress", "color": "#F59E0B", "order": 2, "is_closed_state": False, "notify_client": True},
+            {"name": "Esperando Cliente", "slug": "waiting-client", "color": "#8B5CF6", "order": 3, "is_closed_state": False, "notify_client": True},
+            {"name": "Resuelto", "slug": "resolved", "color": "#10B981", "order": 4, "is_closed_state": True, "notify_client": True},
+            {"name": "Cerrado", "slug": "closed", "color": "#6B7280", "order": 5, "is_closed_state": True, "notify_client": False},
         ]
 
         for data in statuses:

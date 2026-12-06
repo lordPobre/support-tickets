@@ -1,5 +1,7 @@
 import logging
 import uuid
+from datetime import timedelta
+
 from django.db import models
 from django.utils import timezone
 from django.core.mail import send_mail
@@ -110,6 +112,10 @@ class TicketStatus(models.Model):
     color = models.CharField(max_length=7, default="#6B7280", help_text="Color hex, ej: #EF4444")
     order = models.PositiveIntegerField(default=0)
     is_closed_state = models.BooleanField(default=False, help_text="¿Este estado cierra el ticket?")
+    notify_client = models.BooleanField(
+        default=True, verbose_name="Avisar al cliente",
+        help_text="Enviar un email al cliente cuando el ticket pasa a este estado",
+    )
 
     def __str__(self):
         return self.name
@@ -141,6 +147,29 @@ def ticket_token():
     return uuid.uuid4().hex[:12].upper()
 
 
+def format_duration(delta):
+    """timedelta → '25 min', '1 h 40 min', '2 d 3 h'."""
+    minutes = max(int(delta.total_seconds() // 60), 0)
+    days, rem = divmod(minutes, 60 * 24)
+    hours, mins = divmod(rem, 60)
+    if days:
+        return f"{days} d {hours} h" if hours else f"{days} d"
+    if hours:
+        return f"{hours} h {mins} min" if mins else f"{hours} h"
+    return f"{mins} min"
+
+
+# Clases Tailwind por tono del SLA (texto oscuro sobre fondo suave: contraste ≥ 4.5:1)
+SLA_TONE_CLASSES = {
+    "late":  "bg-red-50 text-red-700",
+    "soon":  "bg-amber-50 text-amber-800",
+    "ok":    "bg-slate-100 text-slate-700",
+    "met":   "bg-emerald-50 text-emerald-700",
+    "muted": "bg-slate-50 text-slate-500",
+}
+SLA_SOON_THRESHOLD = timedelta(hours=2)
+
+
 class Ticket(models.Model):
     CATEGORY_SOFTWARE = "software"
     CATEGORY_HARDWARE = "hardware"
@@ -160,6 +189,19 @@ class Ticket(models.Model):
         CATEGORY_HARDWARE: "🖥️",
         CATEGORY_EMAIL:    "✉️",
     }
+
+    # Impacto que reporta el cliente. Con esto el sistema sugiere la prioridad;
+    # el cliente ya no la elige (todos marcaban "Alta").
+    IMPACT_WORK_CHOICES = [
+        ("yes",  "Sí, con normalidad"),
+        ("hard", "Con dificultad"),
+        ("no",   "No puedo trabajar"),
+    ]
+    IMPACT_SCOPE_CHOICES = [
+        ("me",   "Solo a mí"),
+        ("some", "A varias personas"),
+        ("all",  "A toda la empresa"),
+    ]
 
     token = models.CharField(max_length=12, unique=True, default=ticket_token, editable=False)
     company = models.ForeignKey(
@@ -208,8 +250,95 @@ class Ticket(models.Model):
     # Internal notes
     internal_notes = models.TextField(blank=True, verbose_name="Notas internas")
 
+    # Impacto reportado por el cliente
+    impact_work = models.CharField(
+        max_length=10, choices=IMPACT_WORK_CHOICES, blank=True, verbose_name="¿Puede trabajar?"
+    )
+    impact_scope = models.CharField(
+        max_length=10, choices=IMPACT_SCOPE_CHOICES, blank=True, verbose_name="¿A quién afecta?"
+    )
+
+    # SLA de primera respuesta: vence en created_at + prioridad.sla_hours
+    sla_due_at = models.DateTimeField(
+        null=True, blank=True, editable=False, verbose_name="Vence la primera respuesta"
+    )
+    first_response_at = models.DateTimeField(
+        null=True, blank=True, verbose_name="Primera respuesta",
+        help_text="Se completa sola con la primera respuesta de soporte visible para el cliente",
+    )
+
     def __str__(self):
         return f"[{self.token}] {self.subject}"
+
+    # ── SLA ────────────────────────────────────────────────────
+    def compute_sla_due(self):
+        if not self.priority_id:
+            return None
+        base = self.created_at or timezone.now()
+        return base + timedelta(hours=self.priority.sla_hours)
+
+    def save(self, *args, **kwargs):
+        # El vencimiento se deriva de la fecha de creación y la prioridad, así
+        # queda correcto aunque la prioridad se cambie desde el panel o el admin.
+        adding = self._state.adding
+        if not adding:
+            due = self.compute_sla_due()
+            if due != self.sla_due_at:
+                self.sla_due_at = due
+                update_fields = kwargs.get("update_fields")
+                if update_fields is not None and "sla_due_at" not in update_fields:
+                    kwargs["update_fields"] = list(update_fields) + ["sla_due_at"]
+        super().save(*args, **kwargs)
+        if adding:
+            # created_at recién existe después del primer INSERT (auto_now_add)
+            due = self.compute_sla_due()
+            if due != self.sla_due_at:
+                self.sla_due_at = due
+                Ticket.objects.filter(pk=self.pk).update(sla_due_at=due)
+
+    def sla_info(self, now=None):
+        """Estado del SLA de primera respuesta, listo para mostrar."""
+        now = now or timezone.now()
+        if self.first_response_at:
+            took = format_duration(self.first_response_at - self.created_at)
+            if self.sla_due_at and self.first_response_at > self.sla_due_at:
+                state, tone, label = "met_late", "late", f"Respondido tarde ({took})"
+            else:
+                state, tone, label = "met", "met", f"Respondido en {took}"
+        elif self.status_id and self.status.is_closed_state:
+            state, tone, label = "closed", "muted", "Cerrado sin respuesta"
+        elif not self.sla_due_at:
+            state, tone, label = "none", "muted", "Sin prioridad"
+        else:
+            remaining = self.sla_due_at - now
+            if remaining.total_seconds() < 0:
+                state, tone, label = "overdue", "late", f"Vencido hace {format_duration(-remaining)}"
+            else:
+                state = "pending"
+                tone = "soon" if remaining <= SLA_SOON_THRESHOLD else "ok"
+                label = f"Vence en {format_duration(remaining)}"
+        return {"state": state, "tone": tone, "label": label, "classes": SLA_TONE_CLASSES[tone]}
+
+    @property
+    def sla(self):
+        return self.sla_info()
+
+    @staticmethod
+    def priority_slug_for_impact(work, scope):
+        """Prioridad sugerida según lo que reporta el cliente (slugs del seed)."""
+        if work == "no":
+            return "critical" if scope == "all" else "high"
+        if work == "hard":
+            return "medium" if scope == "me" else "high"
+        if work == "yes":
+            return "medium" if scope == "all" else "low"
+        return None
+
+    # ── Historial ──────────────────────────────────────────────
+    def log_event(self, kind, message, actor="", is_public=False):
+        return TicketEvent.objects.create(
+            ticket=self, kind=kind, message=message[:300], actor=actor[:200], is_public=is_public
+        )
 
     def get_category_color(self):
         return self.CATEGORY_COLORS.get(self.category, "#6B7280")
@@ -269,6 +398,21 @@ class Ticket(models.Model):
         )
         return self._send_mail(subject_line, message, [admin_email])
 
+    def send_staff_reply_email(self, comment, new_status=None):
+        """Email al cliente con el texto de la respuesta (y el nuevo estado, si cambió)."""
+        subject_line = f"Respuesta a tu ticket #{self.token} — {self.subject}"
+        status_line = f"Estado del ticket: {new_status.name}\n\n" if new_status else ""
+        message = (
+            f"Hola {self.requester_name},\n\n"
+            f"{comment.author_name} respondió tu ticket:\n\n"
+            f"{comment.message}\n\n"
+            f"{status_line}"
+            f"Para responder o ver el detalle:\n"
+            f"{settings.SITE_URL}/portal/{self.company.slug}/ticket/{self.token}/\n\n"
+            f"Gracias,\nEquipo de Soporte"
+        )
+        return self._send_mail(subject_line, message, [self.requester_email])
+
     def send_status_update_email(self, new_status_name):
         subject_line = f"Actualización ticket #{self.token} — {new_status_name}"
         message = (
@@ -314,10 +458,76 @@ class TicketComment(models.Model):
     def __str__(self):
         return f"Comentario de {self.author_name} en {self.ticket.token}"
 
+    def save(self, *args, **kwargs):
+        is_new = self._state.adding
+        super().save(*args, **kwargs)
+        # La primera respuesta de soporte visible para el cliente cumple el SLA.
+        # Va aquí (y no en la vista) para que cuente también si respondes desde el admin.
+        if is_new and self.is_staff and not self.is_internal:
+            updated = Ticket.objects.filter(
+                pk=self.ticket_id, first_response_at__isnull=True
+            ).update(first_response_at=self.created_at)
+            if updated:
+                self.ticket.first_response_at = self.created_at
+
     class Meta:
         verbose_name = "Comentario"
         verbose_name_plural = "Comentarios"
         ordering = ["created_at"]
+
+
+class TicketEvent(models.Model):
+    """Cambios en un ticket: quién cambió qué y cuándo. Sirve si un cliente discute un cobro."""
+    KIND_CHOICES = [
+        ("created",  "Creado"),
+        ("status",   "Estado"),
+        ("priority", "Prioridad"),
+        ("value",    "Valor"),
+        ("billed",   "Facturación"),
+    ]
+    ticket = models.ForeignKey(Ticket, on_delete=models.CASCADE, related_name="events")
+    kind = models.CharField(max_length=20, choices=KIND_CHOICES)
+    message = models.CharField(max_length=300)
+    actor = models.CharField(max_length=200, blank=True)
+    is_public = models.BooleanField(default=False, help_text="Visible para el cliente en el portal")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    def __str__(self):
+        return f"{self.ticket.token} · {self.message}"
+
+    class Meta:
+        verbose_name = "Evento del ticket"
+        verbose_name_plural = "Historial de tickets"
+        ordering = ["created_at"]
+
+
+class CannedResponse(models.Model):
+    """Respuestas guardadas para no escribir lo mismo cada vez."""
+    VARIABLES_HELP = "Variables: {nombre}, {token}, {empresa}, {asunto}"
+
+    title = models.CharField(max_length=100, verbose_name="Título")
+    body = models.TextField(verbose_name="Texto", help_text=VARIABLES_HELP)
+    is_active = models.BooleanField(default=True, verbose_name="Activa")
+    times_used = models.PositiveIntegerField(default=0, editable=False, verbose_name="Veces usada")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    def __str__(self):
+        return self.title
+
+    def render_for(self, ticket):
+        first_name = (ticket.requester_name or "").split(" ")[0]
+        return (
+            self.body
+            .replace("{nombre}", first_name)
+            .replace("{token}", ticket.token)
+            .replace("{empresa}", ticket.company.name)
+            .replace("{asunto}", ticket.subject)
+        )
+
+    class Meta:
+        verbose_name = "Respuesta guardada"
+        verbose_name_plural = "Respuestas guardadas"
+        ordering = ["-times_used", "title"]
 
 
 # ─────────────────────────────────────────────────────────────
