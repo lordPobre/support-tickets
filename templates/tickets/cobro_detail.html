@@ -46,7 +46,11 @@
         {% endfor %}
       </tbody>
       <tfoot>
-        <tr><td colspan="3" class="border-t border-slate-200 px-3 py-3 text-right text-[13px] font-semibold">Total</td><td class="border-t border-slate-200 px-3 py-3 text-right text-base font-bold tabular-nums {% if cobro.status == 'void' %}text-slate-500 line-through{% else %}text-brand-800{% endif %}">{{ cobro.total|clp }}</td></tr>
+        {% if cobro.has_iva %}
+        <tr><td colspan="3" class="border-t border-slate-200 px-3 pb-1 pt-3 text-right text-[13px] text-slate-600">Neto</td><td class="border-t border-slate-200 px-3 pb-1 pt-3 text-right font-semibold tabular-nums">{{ cobro.subtotal|clp }}</td></tr>
+        <tr><td colspan="3" class="px-3 py-1 text-right text-[13px] text-slate-600">IVA {{ cobro.iva_rate }}%</td><td class="px-3 py-1 text-right font-semibold tabular-nums">{{ cobro.iva_amount|clp }}</td></tr>
+        {% endif %}
+        <tr><td colspan="3" class="{% if not cobro.has_iva %}border-t border-slate-200 {% endif %}px-3 py-3 text-right text-[13px] font-semibold">Total{% if cobro.has_iva %} a pagar{% endif %}</td><td class="{% if not cobro.has_iva %}border-t border-slate-200 {% endif %}px-3 py-3 text-right text-base font-bold tabular-nums {% if cobro.status == 'void' %}text-slate-500 line-through{% else %}text-brand-800{% endif %}">{{ cobro.total|clp }}</td></tr>
       </tfoot>
     </table>
   </section>
@@ -56,6 +60,19 @@
       <div><dt class="text-xs text-slate-600">Empresa</dt><dd class="mt-0.5 font-semibold"><a href="{% url 'company_list' %}?c={{ cobro.company_id }}" class="hover:text-brand-700">{{ cobro.company.name }}</a></dd></div>
       <div><dt class="text-xs text-slate-600">Período</dt><dd class="mt-0.5 font-semibold">{{ cobro.period_label }}</dd></div>
       <div><dt class="text-xs text-slate-600">Emitido</dt><dd class="mt-0.5 font-semibold">{{ cobro.issued_at|date:"d/m/Y H:i" }}{% if cobro.issued_by %} · {{ cobro.issued_by }}{% endif %}</dd></div>
+      {% if cobro.due_date and cobro.status == "pending" %}<div><dt class="text-xs text-slate-600">Pagar antes del</dt><dd class="mt-0.5 font-semibold">{{ cobro.due_date|date:"d/m/Y" }}</dd></div>{% endif %}
+      <div>
+        <dt class="text-xs text-slate-600">IVA</dt>
+        <dd class="mt-0.5 flex flex-wrap items-center gap-2 font-semibold">
+          {% if cobro.has_iva %}Incluido ({{ cobro.iva_rate }}%){% else %}Sin IVA{% endif %}
+          {% if cobro.status == "pending" %}
+          <form method="post" action="{% url 'cobro_action' cobro.pk %}">
+            {% csrf_token %}<input type="hidden" name="action" value="{% if cobro.has_iva %}iva_off{% else %}iva_on{% endif %}" />
+            <button type="submit" class="btn-ghost btn-sm -my-1 text-xs">{% if cobro.has_iva %}Quitar IVA{% else %}Agregar IVA {{ iva_rate }}%{% endif %}</button>
+          </form>
+          {% endif %}
+        </dd>
+      </div>
       {% if cobro.paid_at %}<div><dt class="text-xs text-slate-600">Pagado</dt><dd class="mt-0.5 font-semibold text-emerald-700">{{ cobro.paid_at|date:"d/m/Y H:i" }}</dd></div>{% endif %}
       {% if cobro.voided_at %}<div><dt class="text-xs text-slate-600">Anulado</dt><dd class="mt-0.5 font-semibold">{{ cobro.voided_at|date:"d/m/Y H:i" }}</dd></div>{% endif %}
     </dl>

@@ -14,16 +14,16 @@ from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_POST
 
-from .exports import build_billing_pdf
+from .exports import render_cobro_draft_pdf, render_cobro_pdf
 from . import portal_auth
-from .forms import CompanyUserPanelForm
+from .forms import BillingSettingsForm, CompanyUserPanelForm
 from .models import (
-    RESOLVED_SLUG, AppSettings, CannedResponse, Cobro, Company, CompanyUser, Equipment, Ticket,
+    IVA_RATE, RESOLVED_SLUG, AppSettings, CannedResponse, Cobro, Company, CompanyUser, Equipment, Ticket,
     TicketPriority, TicketStatus,
 )
 from .services import (
-    BillingError, billable_tickets, change_status_and_notify, clp, emit_cobro, month_label,
-    period_label_for, run_automations, set_cobro_paid, void_cobro,
+    BillingError, billable_tickets, change_status_and_notify, clp, cobro_amounts, due_date_for, emit_cobro,
+    month_label, period_label_for, run_automations, set_cobro_iva, set_cobro_paid, void_cobro,
 )
 from .views import _actor, _safe_next
 
@@ -105,7 +105,8 @@ def cobro_new(request):
 
     if request.method == "POST" and company:
         try:
-            cobro = emit_cobro(company, request.POST.getlist("tickets"), _actor(request))
+            cobro = emit_cobro(company, request.POST.getlist("tickets"), _actor(request),
+                               add_iva=request.POST.get("add_iva") == "1")
         except BillingError as e:
             messages.error(request, str(e))
         else:
@@ -114,14 +115,24 @@ def cobro_new(request):
 
     tickets = list(tickets)
     with_value = [t for t in tickets if t.assigned_value is not None]
+    config = AppSettings.load()
+    add_iva = request.POST.get("add_iva") == "1" if request.method == "POST" else False
+    selected_total = sum(t.assigned_value for t in with_value)
+    _, iva_amount, total_with_iva = cobro_amounts(selected_total, add_iva)
     context = {
         "companies": companies,
         "company": company,
         "periods": periods,
         "period": period,
         "tickets": tickets,
-        "selected_total": sum(t.assigned_value for t in with_value),
+        "selected_total": selected_total,
         "selected_count": len(with_value),
+        "add_iva": add_iva,
+        "iva_rate": IVA_RATE,
+        "iva_amount": iva_amount,
+        "total_with_iva": total_with_iva,
+        "due_date": due_date_for(timezone.localdate(), config),
+        "payment_ready": bool(config.payment_rows),
         "missing_count": len(tickets) - len(with_value),
         "next_number": Cobro.next_number(timezone.localdate().year),
         "period_label": period_label_for(
@@ -138,21 +149,13 @@ def cobro_preview_pdf(request):
     _, company, _, _, tickets = _billing_scope(request)
     ids = {i for i in request.POST.getlist("tickets") if i.isdigit()}
     chosen = [t for t in tickets if str(t.pk) in ids and t.assigned_value is not None]
-    rows = [_pdf_row(t.token, t.subject, t.category, t.closed_at, t.assigned_value) for t in chosen]
-    buffer = build_billing_pdf(
-        company.name if company else "—", rows, timezone.localtime(),
-        number="(borrador)", period=period_label_for(
-            [timezone.localtime(t.closed_at).date() for t in chosen if t.closed_at]),
-        fourth_header="Cerrado",
+    buffer = render_cobro_draft_pdf(
+        company, chosen, add_iva=request.POST.get("add_iva") == "1",
+        period_label=period_label_for([timezone.localtime(t.closed_at).date() for t in chosen if t.closed_at]),
     )
     response = HttpResponse(buffer.read(), content_type="application/pdf")
     response["Content-Disposition"] = 'inline; filename="cobro_borrador.pdf"'
     return response
-
-
-def _pdf_row(token, subject, category, closed_at, value):
-    closed = timezone.localtime(closed_at).strftime("%d/%m/%Y") if closed_at else "—"
-    return {"token": token, "subject": subject, "category": category, "status": closed, "value": value}
 
 
 @login_required
@@ -161,19 +164,14 @@ def cobro_detail(request, pk):
     return render(request, "tickets/cobro_detail.html", {
         "cobro": cobro,
         "items": cobro.items.select_related("ticket"),
+        "iva_rate": IVA_RATE,
     })
 
 
 @login_required
 def cobro_pdf(request, pk):
     cobro = get_object_or_404(Cobro.objects.select_related("company"), pk=pk)
-    rows = [_pdf_row(i.token, i.subject, i.category, i.closed_at, i.value) for i in cobro.items.all()]
-    buffer = build_billing_pdf(
-        cobro.company.name, rows, timezone.localtime(cobro.issued_at), number=cobro.number,
-        period=cobro.period_label,
-        status_label="Anulado" if cobro.status == Cobro.STATUS_VOID else None,
-        fourth_header="Cerrado",
-    )
+    buffer = render_cobro_pdf(cobro)
     response = HttpResponse(buffer.read(), content_type="application/pdf")
     response["Content-Disposition"] = f'attachment; filename="{cobro.number}.pdf"'
     return response
@@ -192,6 +190,14 @@ def cobro_action(request, pk):
         elif action == "unpay":
             set_cobro_paid(cobro, False, actor)
             messages.success(request, f"{cobro.number} vuelve a pendiente de pago.")
+        elif action in ("iva_on", "iva_off"):
+            set_cobro_iva(cobro, action == "iva_on", actor)
+            cobro.refresh_from_db()
+            messages.success(
+                request,
+                f"{cobro.number}: IVA {'agregado' if action == 'iva_on' else 'quitado'}. "
+                f"Total {clp(cobro.total)}. Descarga el PDF de nuevo si ya lo habías enviado.",
+            )
         elif action == "void":
             void_cobro(cobro, actor)
             messages.success(request, f"{cobro.number} anulado. Sus tickets volvieron a «por cobrar».")
@@ -449,6 +455,14 @@ def app_settings(request):
             config.save()
             messages.success(request, "Automatizaciones guardadas.")
 
+        elif section == "billing":
+            form = BillingSettingsForm(request.POST, instance=config)
+            if form.is_valid():
+                form.save()
+                messages.success(request, "Datos para cobros guardados.")
+            else:
+                return _render_settings(request, config, billing_form=form)
+
         elif section == "run":
             summary = run_automations(force=True)
             messages.success(
@@ -481,6 +495,10 @@ def app_settings(request):
                 messages.error(request, "No se encontró la respuesta.")
         return redirect(reverse("app_settings") + f"#{section or 'top'}")
 
+    return _render_settings(request, config)
+
+
+def _render_settings(request, config, billing_form=None):
     priorities = [
         {"obj": p, "hint": PRIORITY_HINTS.get(p.slug, "")}
         for p in TicketPriority.objects.order_by("-order")
@@ -490,4 +508,6 @@ def app_settings(request):
         "priorities": priorities,
         "statuses": TicketStatus.objects.all(),
         "canned": CannedResponse.objects.order_by("-is_active", "-times_used", "title"),
-    })
+        "billing_form": billing_form or BillingSettingsForm(instance=config),
+        "last_cobro": Cobro.objects.exclude(status=Cobro.STATUS_VOID).first(),
+    }, status=400 if billing_form is not None else 200)

@@ -39,7 +39,7 @@
           <h2 class="text-xl font-bold">{{ company.name }}</h2>
           {% if company.is_active %}<span class="chip bg-emerald-50 text-emerald-800">Activa</span>{% else %}<span class="chip bg-slate-100 text-slate-700">Inactiva</span>{% endif %}
         </div>
-        <span class="text-[13px] text-slate-600">{{ company.contact_email }}{% if company.phone %} · {{ company.phone }}{% endif %}</span>
+        <span class="text-[13px] text-slate-600">{% if company.rut %}RUT {{ company.rut }} · {% endif %}{{ company.contact_email }}{% if company.phone %} · {{ company.phone }}{% endif %}</span>
       </div>
       <a href="{% url 'admin:tickets_company_change' company.pk %}" class="btn-secondary">{% icon "pencil" "w-4 h-4" %} Editar</a>
     </div>

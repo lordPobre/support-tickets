@@ -168,7 +168,7 @@ class CompanyAdmin(admin.ModelAdmin):
 
     fieldsets = (
         ("Información de la empresa", {
-            "fields": ("name", "slug", "portal_url", "contact_email", "phone", "address", "logo")
+            "fields": ("name", "slug", "portal_url", "rut", "contact_email", "phone", "address", "logo")
         }),
         ("Estado", {
             "fields": ("is_active", "created_at")
@@ -544,8 +544,8 @@ class CobroAdmin(admin.ModelAdmin):
     list_display = ("number", "company", "period_label", "total", "status", "issued_at")
     list_filter = ("status", "company")
     search_fields = ("number", "company__name")
-    readonly_fields = ("number", "company", "period_label", "total", "status", "issued_at",
-                       "issued_by", "paid_at", "voided_at")
+    readonly_fields = ("number", "company", "period_label", "total", "iva_rate", "iva_amount", "status",
+                       "issued_at", "due_date", "issued_by", "paid_at", "voided_at")
     fields = readonly_fields + ("notes",)
     inlines = [CobroItemInline]
 

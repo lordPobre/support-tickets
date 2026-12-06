@@ -88,11 +88,33 @@
         <div class="flex justify-between gap-3"><dt class="text-slate-600">Empresa</dt><dd class="text-right font-semibold">{{ company.name }}</dd></div>
         <div class="flex justify-between gap-3"><dt class="text-slate-600">Período</dt><dd class="text-right font-semibold">{{ period_label }}</dd></div>
         <div class="flex justify-between gap-3"><dt class="text-slate-600">Tickets incluidos</dt><dd class="font-semibold tabular-nums" id="cobro-count">{{ selected_count }}</dd></div>
+        {% if due_date %}<div class="flex justify-between gap-3"><dt class="text-slate-600">Pagar antes del</dt><dd class="font-semibold tabular-nums">{{ due_date|date:"d/m/Y" }}</dd></div>{% endif %}
       </dl>
-      <div class="flex items-baseline justify-between border-t border-slate-200 pt-3">
-        <span class="text-[13px] font-semibold text-slate-700">Total a cobrar</span>
-        <span class="text-2xl font-bold tabular-nums text-brand-800" id="cobro-total" role="status">{{ selected_total|clp }}</span>
+
+      <label for="cobro-iva" class="flex cursor-pointer items-center gap-3 rounded-lg border border-slate-200 px-3 py-2.5">
+        <span class="flex flex-1 flex-col gap-0.5">
+          <span class="text-[13px] font-semibold">Agregar IVA ({{ iva_rate }}%)</span>
+          <span class="text-xs text-slate-600">Los valores de los tickets son netos y el IVA se suma al total.</span>
+        </span>
+        <input id="cobro-iva" type="checkbox" name="add_iva" value="1" class="switch" role="switch" {% if add_iva %}checked{% endif %} />
+      </label>
+
+      <div class="flex flex-col gap-1.5 border-t border-slate-200 pt-3" role="status" aria-live="polite">
+        <div id="cobro-iva-lines" class="flex flex-col gap-1.5 text-[13px]" {% if not add_iva %}hidden{% endif %}>
+          <div class="flex justify-between gap-3"><span class="text-slate-600">Neto</span><span class="font-semibold tabular-nums" id="cobro-subtotal">{{ selected_total|clp }}</span></div>
+          <div class="flex justify-between gap-3"><span class="text-slate-600">IVA {{ iva_rate }}%</span><span class="font-semibold tabular-nums" id="cobro-iva-amount">{{ iva_amount|clp }}</span></div>
+        </div>
+        <div class="flex items-baseline justify-between">
+          <span class="text-[13px] font-semibold text-slate-700">Total a cobrar</span>
+          <span class="text-2xl font-bold tabular-nums text-brand-800" id="cobro-total">{% if add_iva %}{{ total_with_iva|clp }}{% else %}{{ selected_total|clp }}{% endif %}</span>
+        </div>
       </div>
+      {% if not payment_ready %}
+      <p class="flex gap-2.5 rounded-lg bg-slate-50 px-3 py-2.5 text-xs leading-relaxed text-slate-700">
+        {% icon "alert" "mt-px w-4 h-4 flex-shrink-0 text-slate-500" %}
+        <span>El PDF saldrá sin datos para transferencia. <a href="{% url 'app_settings' %}#billing" class="font-semibold text-brand-700 hover:text-brand-900">Complétalos en Configuración</a>.</span>
+      </p>
+      {% endif %}
       {% if missing_count %}
       <p class="flex gap-2.5 rounded-lg bg-amber-50 px-3 py-2.5 text-xs leading-relaxed text-amber-900">
         {% icon "alert" "mt-px w-4 h-4 flex-shrink-0" %}
@@ -114,14 +136,23 @@
 <script>
 (() => {
   const checks = [...document.querySelectorAll('.js-cobro-check')];
+  const iva = document.getElementById('cobro-iva');
+  const IVA_RATE = {{ iva_rate }};
   const fmt = n => '$ ' + Math.round(n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+  const $ = id => document.getElementById(id);
   function update() {
     const on = checks.filter(c => c.checked && !c.disabled);
-    document.getElementById('cobro-count').textContent = on.length;
-    document.getElementById('cobro-total').textContent = on.length ? fmt(on.reduce((s, c) => s + Number(c.dataset.value || 0), 0)) : '—';
+    const net = on.reduce((s, c) => s + Number(c.dataset.value || 0), 0);
+    const ivaAmount = iva && iva.checked ? Math.round(net * IVA_RATE / 100) : 0;  // mismo redondeo que el servidor
+    $('cobro-count').textContent = on.length;
+    $('cobro-subtotal').textContent = fmt(net);
+    $('cobro-iva-amount').textContent = fmt(ivaAmount);
+    $('cobro-iva-lines').hidden = !(iva && iva.checked);
+    $('cobro-total').textContent = on.length ? fmt(net + ivaAmount) : '—';
     document.querySelectorAll('.js-needs-selection').forEach(b => b.disabled = !on.length);
   }
   checks.forEach(c => c.addEventListener('change', update));
+  iva?.addEventListener('change', update);
   // Evita emitir dos veces con doble clic
   document.getElementById('cobro-form')?.addEventListener('submit', (e) => {
     if (e.submitter && !e.submitter.hasAttribute('formaction')) {
