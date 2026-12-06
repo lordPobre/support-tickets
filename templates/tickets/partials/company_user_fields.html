@@ -1,0 +1,21 @@
+{% if form.non_field_errors %}<div role="alert" class="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-800">{{ form.non_field_errors.0 }}</div>{% endif %}
+<div class="grid grid-cols-1 gap-4 sm:grid-cols-3">
+  {% for field in form %}{% if field.name in "name email position" %}
+  <div>
+    <label for="{{ field.id_for_label }}" class="label">{{ field.label }}{% if field.name == "position" %} <span class="font-normal text-slate-600">(opcional)</span>{% endif %}</label>
+    {{ field }}
+    {% if field.errors %}<p class="mt-1 text-xs text-red-700">{{ field.errors.0 }}</p>{% endif %}
+  </div>
+  {% endif %}{% endfor %}
+</div>
+<div class="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:gap-x-8">
+  {% for field in form %}{% if field.name in "is_manager is_active invite" %}
+  <div class="flex items-start gap-3">
+    {{ field }}
+    <label for="{{ field.id_for_label }}" class="flex cursor-pointer flex-col gap-0.5">
+      <span class="text-[13px] font-semibold text-slate-800">{{ field.label }}</span>
+      {% if field.help_text %}<span class="max-w-[260px] text-xs text-slate-600">{{ field.help_text }}</span>{% endif %}
+    </label>
+  </div>
+  {% endif %}{% endfor %}
+</div>

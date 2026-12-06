@@ -1,0 +1,4 @@
+{% if not u.is_active %}<span class="inline-flex items-center gap-1.5 text-xs text-slate-600"><span class="chip-dot bg-slate-400"></span>Desactivado</span>
+{% elif u.portal_access == "active" %}<span class="inline-flex items-center gap-1.5 text-xs text-emerald-800"><span class="chip-dot bg-emerald-500"></span>Activo{% if u.last_login %} · entró el {{ u.last_login|date:"d/m" }}{% endif %}</span>
+{% elif u.portal_access == "invited" %}<span class="inline-flex items-center gap-1.5 text-xs text-amber-800"><span class="chip-dot bg-amber-500"></span>Invitación pendiente · {{ u.invited_at|date:"d/m" }}</span>
+{% else %}<span class="inline-flex items-center gap-1.5 text-xs text-slate-600"><span class="chip-dot bg-slate-400"></span>Sin acceso</span>{% endif %}

@@ -15,8 +15,10 @@ from django.utils import timezone
 from django.views.decorators.http import require_POST
 
 from .exports import build_billing_pdf
+from . import portal_auth
+from .forms import CompanyUserPanelForm
 from .models import (
-    RESOLVED_SLUG, AppSettings, CannedResponse, Cobro, Company, Equipment, Ticket,
+    RESOLVED_SLUG, AppSettings, CannedResponse, Cobro, Company, CompanyUser, Equipment, Ticket,
     TicketPriority, TicketStatus,
 )
 from .services import (
@@ -310,6 +312,13 @@ def quick_search(request):
 
 @login_required
 def company_list(request):
+    open_form = request.GET.get("nuevo") == "1"
+    editing = request.GET.get("editar", "")
+    return _render_companies(request, request.GET.get("c", ""), open_new=open_form,
+                             editing_id=int(editing) if editing.isdigit() else None)
+
+
+def _render_companies(request, selected_id, new_form=None, edit_form=None, open_new=False, editing_id=None):
     now = timezone.now()
     companies = list(
         Company.objects.annotate(
@@ -317,14 +326,19 @@ def company_list(request):
             open_count=Count("tickets", filter=~Q(tickets__status__is_closed_state=True), distinct=True),
         ).order_by("-is_active", "name")
     )
-    selected_id = request.GET.get("c", "")
-    company = next((c for c in companies if str(c.pk) == selected_id), companies[0] if companies else None)
+    company = next((c for c in companies if str(c.pk) == str(selected_id)), companies[0] if companies else None)
 
     detail = None
     if company:
         tickets = company.tickets.all()
         answered = tickets.filter(csat_at__gte=now - timedelta(days=90)).exclude(csat_rating="")
         answered_count = answered.count()
+        users = list(company.users.order_by("-is_active", "-is_manager", "name"))
+        # Cada fila lleva su formulario de edición (oculto hasta apretar "Editar")
+        for u in users:
+            u.form = edit_form if edit_form is not None and edit_form.instance.pk == u.pk \
+                else CompanyUserPanelForm(instance=u, company=company, prefix=f"u{u.pk}")
+            u.editing = u.pk == editing_id or (edit_form is not None and edit_form.instance.pk == u.pk)
         detail = {
             "open": tickets.exclude(status__is_closed_state=True).count(),
             "late": tickets.filter(first_response_at__isnull=True, sla_due_at__lt=now)
@@ -334,13 +348,46 @@ def company_list(request):
             "csat_count": answered_count,
             "csat_pct": round(100 * answered.filter(csat_rating="yes").count() / answered_count)
             if answered_count else None,
-            "users": company.users.order_by("-is_manager", "name"),
+            "users": users,
             "portal_url": request.build_absolute_uri(reverse("portal_home", args=[company.slug])),
             "cobros_pending": company.cobros.filter(status=Cobro.STATUS_PENDING).count(),
+            "new_form": new_form or CompanyUserPanelForm(company=company, prefix="nuevo"),
+            "new_open": open_new or new_form is not None,
         }
     return render(request, "tickets/companies.html", {
         "companies": companies, "company": company, "detail": detail,
     })
+
+
+@login_required
+@require_POST
+def company_user_save(request, company_pk, user_pk=None):
+    """Agrega o edita un usuario del portal sin salir de Empresas."""
+    company = get_object_or_404(Company, pk=company_pk)
+    instance = get_object_or_404(CompanyUser, pk=user_pk, company=company) if user_pk else None
+    prefix = f"u{instance.pk}" if instance else "nuevo"
+    form = CompanyUserPanelForm(request.POST, instance=instance, company=company, prefix=prefix)
+    if not form.is_valid():
+        # Vuelve a la misma pantalla con el formulario abierto y los errores al lado de cada campo
+        if instance:
+            return _render_companies(request, company.pk, edit_form=form)
+        return _render_companies(request, company.pk, new_form=form)
+
+    user = form.save(commit=False)
+    user.company = company
+    user.save()
+    back = reverse("company_list") + f"?c={company.pk}#usuarios"
+    if instance:
+        messages.success(request, f"{user.name} quedó guardado.")
+    elif form.cleaned_data.get("invite"):
+        if portal_auth.send_password_link(user, invitation=True):
+            messages.success(request, f"{user.name} agregado. Le enviamos la invitación a {user.email}.")
+        else:
+            messages.error(request, f"{user.name} agregado, pero no se pudo enviar la invitación a {user.email}. "
+                                    "Revisa la configuración de Resend y usa «Invitar» de nuevo.")
+    else:
+        messages.success(request, f"{user.name} agregado. Cuando quieras, usa «Invitar» para que cree su contraseña.")
+    return redirect(back)
 
 
 # ─────────────────────────────────────────────────────────────

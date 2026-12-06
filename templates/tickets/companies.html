@@ -79,14 +79,25 @@
       </div>
     </div>
 
-    <div class="card relative overflow-x-auto">
+    <div id="usuarios" class="card relative scroll-mt-4 overflow-x-auto">
       <div class="card-header flex-wrap">
         <h3 class="card-title">Usuarios del portal</h3>
         <span class="text-xs text-slate-600">La jefatura ve todos los tickets de la empresa y el inventario</span>
-        <a href="{% url 'admin:tickets_companyuser_add' %}?company={{ company.pk }}" class="btn-secondary btn-sm ml-auto">{% icon "plus" "w-4 h-4" %} Agregar usuario</a>
+        <a href="?c={{ company.pk }}&nuevo=1#usuarios" data-toggle="nuevo-usuario" aria-controls="nuevo-usuario" aria-expanded="{% if detail.new_open %}true{% else %}false{% endif %}"
+           class="btn-secondary btn-sm ml-auto">{% icon "plus" "w-4 h-4" %} Agregar usuario</a>
       </div>
-      <table class="table min-w-[640px]">
-        <thead><tr><th>Nombre</th><th>Cargo</th><th>Rol</th><th>Acceso al portal</th><th class="text-right"><span class="sr-only">Acción</span></th></tr></thead>
+
+      <form id="nuevo-usuario" method="post" action="{% url 'company_user_create' company.pk %}" {% if not detail.new_open %}hidden{% endif %}
+            class="flex flex-col gap-4 border-b border-slate-100 bg-slate-50/70 px-5 py-4" aria-label="Agregar usuario a {{ company.name }}">
+        {% csrf_token %}
+        {% include "tickets/partials/company_user_fields.html" with form=detail.new_form %}
+        <div class="flex flex-wrap gap-2">
+          <button type="submit" class="btn-primary btn-sm">Agregar usuario</button>
+          <a href="?c={{ company.pk }}#usuarios" data-toggle="nuevo-usuario" class="btn-ghost btn-sm">Cancelar</a>
+        </div>
+      </form>
+      <table class="table sm:min-w-[640px]">
+        <thead><tr><th>Nombre</th><th class="hidden sm:table-cell">Cargo</th><th class="hidden sm:table-cell">Rol</th><th class="hidden sm:table-cell">Acceso al portal</th><th class="text-right"><span class="sr-only">Acción</span></th></tr></thead>
         <tbody>
           {% for u in detail.users %}
           <tr class="{% if not u.is_active %}text-slate-500{% endif %}">
@@ -94,26 +105,38 @@
               <span class="flex flex-col gap-0.5">
                 <span class="font-semibold">{{ u.name }}</span>
                 <span class="text-xs text-slate-600">{{ u.email }}</span>
+                <span class="mt-1 flex flex-wrap items-center gap-1.5 sm:hidden">
+                  {% if u.is_manager %}<span class="chip bg-violet-50 text-violet-800">Jefatura</span>{% endif %}
+                  {% include "tickets/partials/user_access.html" %}
+                </span>
               </span>
             </td>
-            <td class="text-slate-700">{{ u.position|default:"—" }}</td>
-            <td>{% if u.is_manager %}<span class="chip bg-violet-50 text-violet-800">Jefatura</span>{% else %}<span class="chip bg-slate-100 text-slate-700">Usuario</span>{% endif %}</td>
+            <td class="hidden text-slate-700 sm:table-cell">{{ u.position|default:"—" }}</td>
+            <td class="hidden sm:table-cell">{% if u.is_manager %}<span class="chip bg-violet-50 text-violet-800">Jefatura</span>{% else %}<span class="chip bg-slate-100 text-slate-700">Usuario</span>{% endif %}</td>
+            <td class="hidden sm:table-cell">{% include "tickets/partials/user_access.html" %}</td>
             <td>
-              {% if not u.is_active %}<span class="inline-flex items-center gap-1.5 text-xs text-slate-600"><span class="chip-dot bg-slate-400"></span>Desactivado</span>
-              {% elif u.portal_access == "active" %}<span class="inline-flex items-center gap-1.5 text-xs text-emerald-800"><span class="chip-dot bg-emerald-500"></span>Activo{% if u.last_login %} · entró el {{ u.last_login|date:"d/m" }}{% endif %}</span>
-              {% elif u.portal_access == "invited" %}<span class="inline-flex items-center gap-1.5 text-xs text-amber-800"><span class="chip-dot bg-amber-500"></span>Invitación pendiente · {{ u.invited_at|date:"d/m" }}</span>
-              {% else %}<span class="inline-flex items-center gap-1.5 text-xs text-slate-600"><span class="chip-dot bg-slate-400"></span>Sin acceso</span>{% endif %}
-            </td>
-            <td>
-              <span class="flex items-center justify-end gap-3">
+              <span class="flex flex-col items-end gap-2 sm:flex-row sm:items-center sm:justify-end sm:gap-3">
                 {% if u.is_active %}
                 <form method="post" action="{% url 'company_user_access' u.pk %}">
                   {% csrf_token %}
                   <button type="submit" class="whitespace-nowrap text-xs font-semibold text-brand-700 hover:text-brand-900">{% if u.portal_access == "active" %}Restablecer contraseña{% elif u.portal_access == "invited" %}Reenviar invitación{% else %}Invitar{% endif %}</button>
                 </form>
                 {% endif %}
-                <a href="{% url 'admin:tickets_companyuser_change' u.pk %}" class="text-xs font-semibold text-slate-600 hover:text-slate-900">Editar</a>
+                <a href="?c={{ company.pk }}&editar={{ u.pk }}#usuarios" data-toggle="editar-{{ u.pk }}" aria-controls="editar-{{ u.pk }}" aria-expanded="{% if u.editing %}true{% else %}false{% endif %}"
+                   class="text-xs font-semibold text-slate-600 hover:text-slate-900">Editar</a>
               </span>
+            </td>
+          </tr>
+          <tr id="editar-{{ u.pk }}" {% if not u.editing %}hidden{% endif %} class="bg-slate-50/70 hover:bg-slate-50/70">
+            <td colspan="5">
+              <form method="post" action="{% url 'company_user_update' company.pk u.pk %}" class="flex flex-col gap-4 py-1" aria-label="Editar a {{ u.name }}">
+                {% csrf_token %}
+                {% include "tickets/partials/company_user_fields.html" with form=u.form %}
+                <div class="flex flex-wrap gap-2">
+                  <button type="submit" class="btn-primary btn-sm">Guardar cambios</button>
+                  <a href="?c={{ company.pk }}#usuarios" data-toggle="editar-{{ u.pk }}" class="btn-ghost btn-sm">Cancelar</a>
+                </div>
+              </form>
             </td>
           </tr>
           {% empty %}
@@ -129,6 +152,19 @@
 
 {% block extra_js %}
 <script>
+// Agregar / Editar usuario: abre el formulario en la misma página (sin JS, el enlace recarga con el formulario abierto)
+document.querySelectorAll('[data-toggle]').forEach(link => {
+  link.addEventListener('click', (e) => {
+    const panel = document.getElementById(link.dataset.toggle);
+    if (!panel) return;
+    e.preventDefault();
+    panel.hidden = !panel.hidden;
+    document.querySelectorAll(`[aria-controls="${panel.id}"]`).forEach(a => a.setAttribute('aria-expanded', String(!panel.hidden)));
+    if (!panel.hidden) panel.querySelector('input:not([type=hidden])')?.focus();
+  });
+});
+document.querySelector('#nuevo-usuario:not([hidden]), tr[id^="editar-"]:not([hidden])')?.scrollIntoView({ block: 'center' });
+
 document.getElementById('copy-portal')?.addEventListener('click', async function () {
   const label = this.querySelector('span:last-child');
   try {
