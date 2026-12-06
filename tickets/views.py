@@ -596,13 +596,12 @@ def ticket_export_excel(request):
     import io
     from openpyxl import Workbook
     from openpyxl.styles import (
-        Font, PatternFill, Alignment, Border, Side, numbers
+        Font, PatternFill, Alignment, Border, Side
     )
     from openpyxl.utils import get_column_letter
 
     # ── Mismos filtros que la lista de tickets ──
     tickets, filters = _filter_tickets(request)
-    company_id = filters["company"]
     date_from = filters["date_from"]
     date_to = filters["date_to"]
 
@@ -630,7 +629,6 @@ def ticket_export_excel(request):
         bottom=Side(style="thin", color=SLATE_200),
     )
     cell_align   = Alignment(vertical="center", wrap_text=True)
-    alt_fill     = PatternFill("solid", fgColor=SLATE_100)
 
     # ── Título ──
     title_label = "Reporte de Tickets de Soporte"
@@ -665,7 +663,7 @@ def ticket_export_excel(request):
     ]
     col_widths = [15, 20, 22, 28, 12, 16, 12, 35, 14, 11, 18, 18]
 
-    for col_idx, (header, width) in enumerate(zip(headers, col_widths), 1):
+    for col_idx, (header, width) in enumerate(zip(headers, col_widths, strict=True), 1):
         cell = ws.cell(row=3, column=col_idx, value=header)
         cell.font      = header_font
         cell.fill      = header_fill
@@ -863,7 +861,7 @@ def inventory_detail(request, pk):
 def inventory_add(request):
     """Create a new equipment."""
     from .forms import EquipmentForm
-    from .models import Equipment, CompanyUser
+    from .models import CompanyUser
 
     form = EquipmentForm(request.POST or None, request.FILES or None)
 

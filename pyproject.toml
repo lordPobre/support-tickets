@@ -1,0 +1,32 @@
+# Configuración de herramientas de calidad (no es un paquete instalable).
+
+[tool.ruff]
+target-version = "py310"
+line-length = 120
+extend-exclude = ["node_modules", "staticfiles", "media", "tickets/migrations"]
+
+[tool.ruff.lint]
+# F: errores (imports, variables sin uso, nombres indefinidos)
+# E9: errores de sintaxis
+# B: bugbear (errores comunes)
+# S: seguridad (reglas de bandit)
+# DJ: buenas prácticas de Django
+select = ["F", "E9", "B", "S", "DJ"]
+ignore = [
+    "DJ012",  # orden de métodos y campos dentro del modelo: solo estilo
+]
+
+[tool.ruff.lint.per-file-ignores]
+# En los tests las contraseñas de ejemplo y los assert son esperables
+"tickets/tests.py" = ["S101", "S105", "S106", "S311"]
+"**/management/commands/*.py" = ["S311"]
+
+[tool.coverage.run]
+source = ["tickets", "support_system"]
+omit = ["tickets/migrations/*", "tickets/tests.py", "*/management/commands/seed_*.py"]
+
+[tool.coverage.report]
+# Hoy la cobertura está en 87%: el CI falla si baja de 85%
+fail_under = 85
+skip_covered = true
+show_missing = false
