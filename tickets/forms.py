@@ -234,3 +234,53 @@ class EquipmentForm(forms.ModelForm):
             self.fields["assigned_to"].queryset = CompanyUser.objects.filter(
                 company_id=company_id, is_active=True
             )
+
+
+class CompanyUserPanelForm(forms.ModelForm):
+    """Agregar o editar un usuario del portal desde la pantalla Empresas del panel."""
+
+    invite = forms.BooleanField(
+        required=False, initial=True, label="Enviarle la invitación por email ahora",
+        help_text="Le llega un enlace para crear su contraseña (vence en 3 días).",
+        widget=forms.CheckboxInput(attrs={"class": "switch", "role": "switch"}),
+    )
+
+    class Meta:
+        model = CompanyUser
+        fields = ["name", "email", "position", "is_manager", "is_active"]
+        labels = {
+            "name": "Nombre completo",
+            "email": "Email de trabajo",
+            "position": "Cargo",
+            "is_manager": "Es jefatura",
+            "is_active": "Activo",
+        }
+        help_texts = {
+            "is_manager": "Ve los tickets de toda la empresa, sus cobros y el inventario.",
+            "is_active": "Si lo desactivas, no puede entrar al portal.",
+        }
+        widgets = {
+            "name": forms.TextInput(attrs={"class": INPUT_CLASS, "placeholder": "Ej: Camila Fuentes", "autocomplete": "off"}),
+            "email": forms.EmailInput(attrs={"class": INPUT_CLASS, "placeholder": "nombre@empresa.cl", "autocomplete": "off"}),
+            "position": forms.TextInput(attrs={"class": INPUT_CLASS, "placeholder": "Ej: Finanzas"}),
+            "is_manager": forms.CheckboxInput(attrs={"class": "switch", "role": "switch"}),
+            "is_active": forms.CheckboxInput(attrs={"class": "switch", "role": "switch"}),
+        }
+
+    def __init__(self, *args, company=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.company = company
+        self.fields["position"].required = False
+        if self.instance.pk:
+            del self.fields["invite"]  # al editar, la invitación va con su propio botón
+        else:
+            del self.fields["is_active"]  # un usuario nuevo siempre parte activo
+
+    def clean_email(self):
+        email = self.cleaned_data["email"].strip().lower()
+        taken = CompanyUser.objects.filter(company=self.company, email__iexact=email)
+        if self.instance.pk:
+            taken = taken.exclude(pk=self.instance.pk)
+        if taken.exists():
+            raise forms.ValidationError(f"Ya hay un usuario con ese email en {self.company.name}.")
+        return email

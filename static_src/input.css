@@ -19,6 +19,8 @@
   body { @apply text-slate-900; }
   :focus-visible { outline: 2px solid theme("colors.brand.600"); outline-offset: 2px; }
   [x-cloak] { display: none !important; }
+  /* El atributo hidden gana siempre, aunque el elemento tenga flex o grid */
+  [hidden]:not([hidden="until-found"]) { display: none !important; }
 }
 
 @layer components {

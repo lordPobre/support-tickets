@@ -29,6 +29,8 @@ urlpatterns = [
     path("tickets/<str:token>/image/", views.ticket_image, name="ticket_image"),
 
     path("empresas/usuarios/<int:pk>/acceso/", views_portal.company_user_access, name="company_user_access"),
+    path("empresas/<int:company_pk>/usuarios/nuevo/", views_panel.company_user_save, name="company_user_create"),
+    path("empresas/<int:company_pk>/usuarios/<int:user_pk>/", views_panel.company_user_save, name="company_user_update"),
 
     # Portal del cliente
     path("portal/<slug:company_slug>/", views_portal.portal_home, name="portal_home"),

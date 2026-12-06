@@ -1142,3 +1142,55 @@ class PortalRediseñoTests(Fase4Base):
         r = self.client.get(reverse("portal_inventory", args=["vcchile"]))
         self.assertContains(r, "Mi equipo")
         self.assertContains(r, "Reportar un problema")
+
+
+class UsuariosEnEmpresasTests(Fase4Base):
+    def setUp(self):
+        super().setUp()
+        self.client.force_login(self.staff)
+        self.url = reverse("company_user_create", args=[self.company.pk])
+
+    def test_agregar_usuario_e_invitar(self):
+        r = self.client.post(self.url, {"nuevo-name": "Camila Fuentes", "nuevo-email": "Camila@VC.cl",
+                                        "nuevo-position": "Finanzas", "nuevo-invite": "on"})
+        self.assertRedirects(r, reverse("company_list") + f"?c={self.company.pk}#usuarios", fetch_redirect_response=False)
+        u = CompanyUser.objects.get(email="camila@vc.cl")
+        self.assertEqual((u.company, u.is_active, u.is_manager), (self.company, True, False))
+        self.assertEqual(u.portal_access, "invited")
+        self.assertIn("Crea tu contraseña", mail.outbox[0].body)
+
+    def test_agregar_sin_invitar(self):
+        self.client.post(self.url, {"nuevo-name": "Bodega", "nuevo-email": "bodega@vc.cl", "nuevo-is_manager": "on"})
+        u = CompanyUser.objects.get(email="bodega@vc.cl")
+        self.assertTrue(u.is_manager)
+        self.assertEqual(mail.outbox, [])
+
+    def test_email_repetido_muestra_el_error_en_la_misma_pagina(self):
+        r = self.client.post(self.url, {"nuevo-name": "Otra Ana", "nuevo-email": "ANA@vc.cl"})
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, "Ya hay un usuario con ese email")
+        self.assertContains(r, 'value="Otra Ana"')  # no se pierde lo escrito
+        self.assertEqual(CompanyUser.objects.filter(email__iexact="ana@vc.cl").count(), 1)
+        # El mismo email sí puede existir en otra empresa
+        self.client.post(reverse("company_user_create", args=[self.other_company.pk]),
+                         {"nuevo-name": "Ana", "nuevo-email": "ana@vc.cl"})
+        self.assertTrue(CompanyUser.objects.filter(company=self.other_company, email="ana@vc.cl").exists())
+
+    def test_editar_y_desactivar(self):
+        url = reverse("company_user_update", args=[self.company.pk, self.ana.pk])
+        p = f"u{self.ana.pk}"
+        self.client.post(url, {f"{p}-name": "Ana María", f"{p}-email": "ana@vc.cl", f"{p}-position": "Contabilidad"})
+        self.ana.refresh_from_db()
+        self.assertEqual((self.ana.name, self.ana.position, self.ana.is_active), ("Ana María", "Contabilidad", False))
+        self.assertTrue(self.ana.check_portal_password("clave-ana"))  # la contraseña no se toca
+
+    def test_no_edita_usuarios_de_otra_empresa(self):
+        url = reverse("company_user_update", args=[self.other_company.pk, self.ana.pk])
+        self.assertEqual(self.client.post(url, {}).status_code, 404)
+
+    def test_pagina_abre_el_formulario_sin_ir_al_admin(self):
+        r = self.client.get(reverse("company_list"), {"c": self.company.pk, "nuevo": "1"})
+        self.assertContains(r, 'id="nuevo-usuario"')
+        self.assertNotContains(r, "admin/tickets/companyuser")
+        self.client.logout()
+        self.assertEqual(self.client.post(self.url, {}).status_code, 302)
