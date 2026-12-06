@@ -15,7 +15,7 @@ from django.core.cache import cache
 from django.urls import reverse
 from django.utils import timezone
 
-from .models import CompanyUser, send_notification_email
+from .models import EMAIL_SIGNATURE, CompanyUser, send_notification_email
 
 LOGIN_SALT = "portal-login-link"
 PASSWORD_SALT = "portal-set-password"
@@ -69,7 +69,7 @@ def send_login_link(user):
         f"Hola {user.name.split(' ')[0]},\n\n"
         f"Entra al portal con este enlace. Sirve por 15 minutos y una sola vez:\n{url}\n\n"
         "Si no lo pediste, ignora este email: nadie puede entrar sin abrirlo.\n\n"
-        "Equipo de Soporte",
+        + EMAIL_SIGNATURE,
         [user.email],
     )
 
@@ -89,7 +89,7 @@ def send_password_link(user, invitation=False):
             + ".\n\n"
             f"Crea tu contraseña aquí (el enlace vence en 3 días):\n{url}\n\n"
             f"Después entras siempre desde:\n{portal}\n\n"
-            "Equipo de Soporte"
+            + EMAIL_SIGNATURE
         )
     else:
         subject = f"Restablece tu contraseña del portal de {user.company.name}"
@@ -97,7 +97,7 @@ def send_password_link(user, invitation=False):
             f"Hola {first_name},\n\n"
             f"Para crear una contraseña nueva entra aquí (el enlace vence en 3 días y sirve una sola vez):\n{url}\n\n"
             "Si no lo pediste, ignora este email: tu contraseña actual sigue funcionando.\n\n"
-            "Equipo de Soporte"
+            + EMAIL_SIGNATURE
         )
     sent = send_notification_email(subject, body, [user.email])
     if sent and invitation:

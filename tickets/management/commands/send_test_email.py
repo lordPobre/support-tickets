@@ -16,8 +16,8 @@ class Command(BaseCommand):
         self.stdout.write(f"Enviando a {to} via {via} desde {settings.DEFAULT_FROM_EMAIL}…")
 
         ok = send_notification_email(
-            "Prueba de email — SoporteApp",
-            "Si lees esto, los emails de SoporteApp están funcionando.",
+            "Prueba de email — Solvo",
+            "Si lees esto, los emails de Solvo están funcionando.",
             [to],
         )
         if ok:

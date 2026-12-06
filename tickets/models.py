@@ -9,6 +9,9 @@ from django.conf import settings
 
 logger = logging.getLogger(__name__)
 
+# Firma de los emails al cliente (soporte lo da Perseus; Solvo es la app)
+EMAIL_SIGNATURE = "Gracias,\nEquipo de Soporte · Perseus Technology\n\n—\nEnviado con Solvo"
+
 # Segundos máximos esperando a Resend. El envío ocurre dentro de la petición
 # (PythonAnywhere no ejecuta threads en web apps), así que no puede colgarse.
 EMAIL_TIMEOUT_SECONDS = 10
@@ -410,7 +413,7 @@ class Ticket(models.Model):
             f"Empresa: {self.company.name}\n\n"
             f"Puedes seguir el estado de tu ticket en:\n"
             f"{settings.SITE_URL}/portal/{self.company.slug}/ticket/{self.token}/\n\n"
-            f"Gracias,\nEquipo de Soporte"
+            + EMAIL_SIGNATURE
         )
         self._send_mail(subject_cliente, message_cliente, [self.requester_email])
 
@@ -473,7 +476,7 @@ class Ticket(models.Model):
             f"{self._csat_block()}"
             f"Para responder o ver el detalle:\n"
             f"{self.portal_url()}\n\n"
-            f"Gracias,\nEquipo de Soporte"
+            + EMAIL_SIGNATURE
         )
         return self._send_mail(subject_line, message, [self.requester_email])
 
@@ -487,7 +490,7 @@ class Ticket(models.Model):
             f"{self._csat_block()}"
             f"Puedes ver los detalles en:\n"
             f"{self.portal_url()}\n\n"
-            f"Gracias,\nEquipo de Soporte"
+            + EMAIL_SIGNATURE
         )
         self._send_mail(subject_line, message, [self.requester_email])
 
@@ -497,7 +500,7 @@ class Ticket(models.Model):
             f"Hola {self.requester_name},\n\n"
             f"Tu ticket «{self.subject}» está esperando tu respuesta para poder continuar.\n\n"
             f"Responde aquí:\n{self.portal_url()}\n\n"
-            f"Gracias,\nEquipo de Soporte"
+            + EMAIL_SIGNATURE
         )
         return self._send_mail(subject_line, message, [self.requester_email])
 

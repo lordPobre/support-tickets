@@ -3,7 +3,11 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>{% block title %}SoporteApp{% endblock %}</title>
+  <title>{% block title %}Solvo{% endblock %}</title>
+  <link rel="icon" href="{% static 'img/solvo-favicon.svg' %}" type="image/svg+xml" />
+  <link rel="icon" href="{% static 'img/favicon-32.png' %}" sizes="32x32" type="image/png" />
+  <link rel="apple-touch-icon" href="{% static 'img/apple-touch-icon.png' %}" />
+  <meta name="theme-color" content="#4F46E5" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&display=swap" rel="stylesheet" />
@@ -23,9 +27,9 @@
          class="fixed inset-y-0 left-0 z-40 flex w-64 -translate-x-full flex-col gap-4 overflow-y-auto border-r border-slate-200 bg-white px-3 py-4 transition-transform duration-200 lg:sticky lg:top-0 lg:h-screen lg:translate-x-0">
 
     <div class="flex items-center gap-2.5 px-2">
-      <div class="flex h-8 w-8 items-center justify-center rounded-lg bg-brand-600 text-[15px] font-bold text-white">P</div>
+      {% include "partials/solvo_mark.html" with size=32 %}
       <div class="flex flex-col leading-tight">
-        <span class="text-sm font-semibold">SoporteApp</span>
+        <span class="text-sm font-semibold">Solvo</span>
         <span class="text-xs text-slate-600">Perseus Technology</span>
       </div>
       <button type="button" onclick="closeSidebar()" class="btn-ghost btn-sm ml-auto lg:hidden" aria-label="Cerrar menú">{% icon "x" "w-5 h-5" %}</button>
@@ -112,7 +116,7 @@
   <div class="flex min-w-0 flex-1 flex-col">
     <header class="sticky top-0 z-20 flex items-center gap-3 border-b border-slate-200 bg-white px-4 py-2.5 lg:hidden">
       <button type="button" onclick="openSidebar()" class="btn-ghost btn-sm" aria-label="Abrir menú">{% icon "menu" "w-5 h-5" %}</button>
-      <span class="text-sm font-semibold">SoporteApp</span>
+      <span class="flex items-center gap-2 text-sm font-semibold">{% include "partials/solvo_mark.html" with size=24 %} Solvo</span>
       <button type="button" onclick="openPalette()" class="btn-ghost btn-sm ml-auto" aria-label="Buscar">{% icon "search" "w-5 h-5" %}</button>
     </header>
 
