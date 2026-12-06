@@ -57,9 +57,16 @@ class PortalHistoryTests(BaseData):
 
     def test_jefatura_ve_toda_la_empresa(self):
         self.portal_login("jefe@vc.cl", "clave-jefe")
-        r = self.client.get(reverse("portal_home", args=["vcchile"]))
+        r = self.client.get(reverse("portal_company", args=["vcchile"]))
         self.assertContains(r, "Ticket de Ana")
         self.assertContains(r, "Ticket de Pedro")
+        # En "Mis tickets" ve solo los suyos (no tiene)
+        self.assertNotContains(self.client.get(reverse("portal_home", args=["vcchile"])), "Ticket de Pedro")
+
+    def test_usuario_normal_no_ve_toda_la_empresa(self):
+        self.portal_login("ana@vc.cl", "clave-ana")
+        r = self.client.get(reverse("portal_company", args=["vcchile"]))
+        self.assertRedirects(r, reverse("portal_home", args=["vcchile"]), fetch_redirect_response=False)
 
     def test_sesion_de_una_empresa_no_sirve_en_otra(self):
         self.portal_login("jefe@vc.cl", "clave-jefe")
@@ -91,7 +98,9 @@ class PortalHistoryTests(BaseData):
 class PortalLoginTests(BaseData):
     def test_usuario_normal_puede_entrar(self):
         r = self.portal_login("ana@vc.cl", "clave-ana")
-        self.assertRedirects(r, reverse("portal_home", args=["vcchile"]) + "?tab=history", fetch_redirect_response=False)
+        self.assertRedirects(r, reverse("portal_home", args=["vcchile"]), fetch_redirect_response=False)
+        self.ana.refresh_from_db()
+        self.assertIsNotNone(self.ana.last_login)
 
     def test_next_externo_se_ignora(self):
         r = self.portal_login("ana@vc.cl", "clave-ana", next_url="https://evil.example.com/")
@@ -986,3 +995,150 @@ class ConfiguracionEmpresasTests(Fase4Base):
         self.assertContains(r, f"/portal/{self.company.slug}/")
         self.assertContains(r, "Jefatura")
         self.assertEqual(r.context["detail"]["open"], 2)
+
+
+# ─────────────────────────────────────────────────────────────
+#  FASE 4B: portal del cliente y acceso
+# ─────────────────────────────────────────────────────────────
+
+import re  # noqa: E402
+
+from django.core.files.uploadedfile import SimpleUploadedFile  # noqa: E402
+
+from . import portal_auth  # noqa: E402
+from .models import TicketAttachment  # noqa: E402
+from .views_portal import client_progress  # noqa: E402
+
+
+class PortalAccesoTests(Fase4Base):
+    def test_enlace_para_entrar_sirve_una_vez(self):
+        url = reverse("portal_login", args=["vcchile"])
+        r = self.client.post(url, {"mode": "link", "email": "ana@vc.cl"})
+        self.assertContains(r, "Revisa tu email")
+        self.assertEqual(len(mail.outbox), 1)
+        link = "/" + re.search(r"https?://[^/]+/(\S+)", mail.outbox[0].body).group(1)
+        r = self.client.get(link)
+        self.assertContains(r, "Entrar al portal")
+        self.assertNotIn("portal_user_vcchile", self.client.session)  # abrir el enlace no basta
+        r = self.client.post(link)
+        self.assertRedirects(r, reverse("portal_home", args=["vcchile"]), fetch_redirect_response=False)
+        self.assertIn("portal_user_vcchile", self.client.session)
+        self.client.get(reverse("portal_logout", args=["vcchile"]))
+        r = self.client.post(link)
+        self.assertContains(r, "Este enlace ya no sirve")
+        self.assertNotIn("portal_user_vcchile", self.client.session)
+
+    def test_email_desconocido_misma_respuesta_y_sin_email(self):
+        r = self.client.post(reverse("portal_login", args=["vcchile"]), {"mode": "link", "email": "nadie@vc.cl"})
+        self.assertContains(r, "Revisa tu email")
+        self.assertEqual(mail.outbox, [])
+
+    def test_limite_de_enlaces_por_email(self):
+        for _ in range(5):
+            self.client.post(reverse("portal_login", args=["vcchile"]), {"mode": "link", "email": "ana@vc.cl"})
+        self.assertEqual(len(mail.outbox), portal_auth.EMAIL_REQUEST_LIMIT)
+
+    def test_enlace_vencido_o_de_otra_empresa(self):
+        token = portal_auth.make_token(self.ana, portal_auth.LOGIN_SALT)
+        self.assertIsNone(portal_auth.read_token(token, portal_auth.LOGIN_SALT, -1, self.company))
+        self.assertIsNone(portal_auth.read_token(token, portal_auth.LOGIN_SALT, 60, self.other_company))
+        self.assertIsNone(portal_auth.read_token(token, portal_auth.PASSWORD_SALT, 60, self.company))
+        self.assertEqual(portal_auth.read_token(token, portal_auth.LOGIN_SALT, 60, self.company), self.ana)
+
+    def test_invitacion_desde_el_panel_y_crear_contrasena(self):
+        nuevo = CompanyUser.objects.create(company=self.company, name="Camila Fuentes", email="camila@vc.cl")
+        self.client.force_login(self.staff)
+        r = self.client.post(reverse("company_user_access", args=[nuevo.pk]))
+        self.assertRedirects(r, reverse("company_list") + f"?c={self.company.pk}", fetch_redirect_response=False)
+        nuevo.refresh_from_db()
+        self.assertIsNotNone(nuevo.invited_at)
+        self.assertEqual(nuevo.portal_access, "invited")
+        self.assertIn("Crea tu contraseña", mail.outbox[0].body)
+        self.client.logout()
+        link = "/" + re.search(r"https?://[^/]+/(\S+)", mail.outbox[0].body).group(1)
+        self.assertContains(self.client.get(link), "Crea tu contraseña")
+        r = self.client.post(link, {"password1": "una-clave-larga-9", "password2": "otra-cosa"})
+        self.assertContains(r, "no coinciden")
+        r = self.client.post(link, {"password1": "una-clave-larga-9", "password2": "una-clave-larga-9"})
+        self.assertRedirects(r, reverse("portal_home", args=["vcchile"]), fetch_redirect_response=False)
+        nuevo.refresh_from_db()
+        self.assertTrue(nuevo.check_portal_password("una-clave-larga-9"))
+        self.assertEqual(nuevo.portal_access, "active")
+        self.assertContains(self.client.post(link, {"password1": "x" * 12, "password2": "x" * 12}), "ya no sirve")
+
+    def test_recuperar_contrasena(self):
+        r = self.client.post(reverse("portal_password_reset", args=["vcchile"]), {"email": "ANA@vc.cl"})
+        self.assertContains(r, "te llegará un enlace")
+        self.assertIn("contraseña nueva", mail.outbox[0].body)
+        self.client.post(reverse("portal_password_reset", args=["vcchile"]), {"email": "nadie@vc.cl"})
+        self.assertEqual(len(mail.outbox), 1)
+
+
+class PortalRediseñoTests(Fase4Base):
+    def test_progreso_en_palabras_del_cliente(self):
+        self.assertEqual(client_progress(self.t_ana)["key"], "received")
+        t = self.make_ticket(status=self.waiting)
+        self.assertTrue(client_progress(t)["waiting"])
+        resuelto = self.make_ticket(status=self.closed)
+        p = client_progress(resuelto)
+        self.assertEqual((p["key"], p["asks_csat"]), ("resolved", True))
+        self.assertEqual(sum(s["done"] for s in p["steps"]), 4)
+
+    def test_mis_tickets_y_encuesta_desde_el_inicio(self):
+        resuelto = self.make_ticket("Impresora", status=self.closed, company_user=self.ana)
+        self.portal_login("ana@vc.cl", "clave-ana")
+        home = reverse("portal_home", args=["vcchile"])
+        r = self.client.get(home)
+        self.assertContains(r, "Hola, Ana")
+        self.assertContains(r, "Sí, todo bien")
+        r = self.client.post(reverse("portal_ticket", args=["vcchile", resuelto.token]),
+                             {"action": "csat", "answer": "yes", "next": home})
+        self.assertRedirects(r, home, fetch_redirect_response=False)
+        resuelto.refresh_from_db()
+        self.assertEqual(resuelto.status, self.cerrado)
+
+    def test_cliente_cierra_su_ticket(self):
+        url = reverse("portal_ticket", args=["vcchile", self.t_ana.token])
+        self.client.post(url, {"action": "close"})
+        self.t_ana.refresh_from_db()
+        self.assertEqual(self.t_ana.status, self.cerrado)
+        self.assertTrue(TicketEvent.objects.filter(ticket=self.t_ana, message__contains="Cerrado por el cliente").exists())
+
+    def test_respuesta_con_adjunto(self):
+        url = reverse("portal_ticket", args=["vcchile", self.t_ana.token])
+        self.client.post(url, {"message": "Adjunto captura",
+                               "attachments": SimpleUploadedFile("captura.png", b"x", content_type="image/png")})
+        self.assertTrue(TicketAttachment.objects.filter(ticket=self.t_ana, original_name="captura.png").exists())
+        r = self.client.post(url, {"message": "Ejecutable",
+                                   "attachments": SimpleUploadedFile("virus.exe", b"x")})
+        self.assertContains(r, "no es un tipo de archivo permitido")
+        self.assertFalse(TicketComment.objects.filter(message="Ejecutable").exists())
+
+    def test_cobros_en_el_portal_solo_para_jefatura(self):
+        t = self.make_ticket("Cobrable", status=self.closed, value=Decimal("1000"))
+        from .services import emit_cobro, void_cobro
+        cobro = emit_cobro(self.company, [t.pk], "Carlos")
+        pdf_url = reverse("portal_cobro_pdf", args=["vcchile", cobro.pk])
+        self.portal_login("ana@vc.cl", "clave-ana")
+        self.assertEqual(self.client.get(pdf_url).status_code, 302)
+        self.client.get(reverse("portal_logout", args=["vcchile"]))
+        self.portal_login("jefe@vc.cl", "clave-jefe")
+        self.assertContains(self.client.get(reverse("portal_company", args=["vcchile"])), cobro.period_label)
+        self.assertTrue(self.client.get(pdf_url).content.startswith(b"%PDF"))
+        otro = Cobro.objects.create(number="COB-X-1", company=self.other_company, period_label="x")
+        self.assertEqual(self.client.get(reverse("portal_cobro_pdf", args=["vcchile", otro.pk])).status_code, 404)
+        void_cobro(cobro, "Carlos")
+        self.assertEqual(self.client.get(pdf_url).status_code, 404)
+
+    def test_inventario_en_tarjetas_con_filtro(self):
+        Equipment.objects.create(company=self.company, assigned_to=self.jefe, device_type="laptop",
+                                 brand="HP", model="ProBook", serial_number="A1", year=2021)
+        Equipment.objects.create(company=self.company, device_type="printer",
+                                 brand="Brother", model="HL", serial_number="A2", year=2020)
+        self.portal_login("jefe@vc.cl", "clave-jefe")
+        r = self.client.get(reverse("portal_inventory", args=["vcchile"]), {"tipo": "printer"})
+        self.assertContains(r, "Brother HL")
+        self.assertNotContains(r, "HP ProBook")
+        r = self.client.get(reverse("portal_inventory", args=["vcchile"]))
+        self.assertContains(r, "Mi equipo")
+        self.assertContains(r, "Reportar un problema")

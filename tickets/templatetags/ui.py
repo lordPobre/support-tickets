@@ -192,3 +192,14 @@ def query_with(context, **kwargs):
         else:
             params[key] = value
     return params.urlencode()
+
+
+@register.filter
+def initials(name):
+    """'Paula Rojas' → 'PR'; 'Recepción' → 'RE'."""
+    words = [w for w in str(name or "").split() if w[:1].isalnum()]
+    if not words:
+        return "?"
+    if len(words) == 1:
+        return words[0][:2].upper()
+    return (words[0][0] + words[-1][0]).upper()

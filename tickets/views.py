@@ -5,7 +5,6 @@ from urllib.parse import urlencode
 from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
-from django.contrib.auth.hashers import make_password
 from django.contrib.auth.views import LoginView
 from django.core.cache import cache
 from django.core.paginator import Paginator
@@ -16,18 +15,17 @@ from django.urls import reverse
 from django.views.decorators.http import require_POST
 from django.utils import timezone
 from django.utils.dateparse import parse_date
-from django.utils.html import format_html
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.utils.text import slugify
 
 from .models import (
-    CannedResponse, Company, CompanyUser, Equipment, Ticket, TicketStatus, TicketPriority, RESOLVED_SLUG,
+    CannedResponse, Company, Equipment, Ticket, TicketStatus, TicketPriority,
 )
 from .services import (
-    apply_status, change_status_and_notify, clp as _clp, on_client_reply, record_csat,
+    apply_status, change_status_and_notify, clp as _clp,
     run_automations_safely,
 )
-from .forms import TicketPublicForm, TicketCommentForm, TicketSearchForm
+from .forms import TicketCommentForm
 from .exports import build_billing_pdf, generate_ticket_pdf, generate_ticket_image
 
 
@@ -568,192 +566,6 @@ def _equipment_insight(ticket):
 
 
 # ─────────────────────────────────────────────────────────────
-#  PUBLIC PORTAL (no login required)
-# ─────────────────────────────────────────────────────────────
-
-CATEGORY_META = {
-    "software": {
-        "icon": "💻", "color": "#6366F1", "bg": "#EEF2FF",
-        "border": "#A5B4FC", "label": "Software",
-        "desc": "Problemas con aplicaciones, sistemas operativos o software",
-    },
-    "hardware": {
-        "icon": "🖥️", "color": "#D97706", "bg": "#FFFBEB",
-        "border": "#FCD34D", "label": "Hardware",
-        "desc": "Fallas en equipos, periféricos o componentes físicos",
-    },
-    "email": {
-        "icon": "✉️", "color": "#059669", "bg": "#ECFDF5",
-        "border": "#6EE7B7", "label": "Email / Correo",
-        "desc": "Configuración, acceso o problemas con correo electrónico",
-    },
-}
-
-
-def _portal_session_key(company_slug):
-    return f"portal_user_{company_slug}"
-
-
-def _get_portal_user(request, company):
-    """Usuario del portal con sesión en esta empresa, o None."""
-    data = request.session.get(_portal_session_key(company.slug))
-    if not data:
-        return None
-    try:
-        return CompanyUser.objects.get(pk=data.get("user_id"), company=company, is_active=True)
-    except (CompanyUser.DoesNotExist, ValueError, TypeError):
-        request.session.pop(_portal_session_key(company.slug), None)
-        return None
-
-
-def _visible_tickets_for(portal_user):
-    """Jefatura ve todos los tickets de su empresa; el resto, solo los propios."""
-    qs = portal_user.company.tickets.select_related("status", "priority", "company_user")
-    if portal_user.is_manager:
-        return qs
-    return qs.filter(Q(company_user=portal_user) | Q(requester_email__iexact=portal_user.email))
-
-
-def _portal_login_url(company, next_path):
-    url = reverse("portal_login", kwargs={"company_slug": company.slug})
-    return f"{url}?{urlencode({'next': next_path})}"
-
-
-def portal_home(request, company_slug):
-    company = get_object_or_404(Company, slug=company_slug, is_active=True)
-    portal_user = _get_portal_user(request, company)
-    search_form = TicketSearchForm()
-    equipo = request.GET.get("equipo", "")
-    create_form = TicketPublicForm(
-        company=company, portal_user=portal_user,
-        initial={"equipment": equipo} if equipo.isdigit() else None,
-    )
-
-    if request.method == "POST":
-        action = request.POST.get("action")
-
-        if action == "search":
-            search_form = TicketSearchForm(request.POST)
-            if search_form.is_valid():
-                token_val = search_form.cleaned_data["token"].strip().upper()
-                try:
-                    ticket = Ticket.objects.get(token=token_val, company=company)
-                    return redirect("portal_ticket", company_slug=company_slug, token=ticket.token)
-                except Ticket.DoesNotExist:
-                    messages.error(request, "No se encontró un ticket con ese código.")
-
-        elif action == "create":
-            create_form = TicketPublicForm(
-                company=company, portal_user=portal_user, data=request.POST, files=request.FILES
-            )
-            if create_form.is_valid():
-                default_status = TicketStatus.objects.filter(is_closed_state=False).order_by("order").first()
-                ticket = create_form.save(commit=False)
-                ticket.company = company
-                ticket.company_user = portal_user  # solo con sesión; sin sesión queda vacío
-                ticket.status = default_status
-                ticket.priority = create_form.suggested_priority()
-                ticket.save()
-                ticket.log_event(
-                    "created",
-                    f"Creado desde el portal · prioridad sugerida: "
-                    f"{ticket.priority.name if ticket.priority else 'sin prioridad'}",
-                    actor=ticket.requester_name, is_public=True,
-                )
-
-                for f in request.FILES.getlist("attachments"):
-                    from .models import TicketAttachment
-                    TicketAttachment.objects.create(ticket=ticket, file=f, original_name=f.name)
-
-                ticket.send_confirmation_email()
-                messages.success(request, format_html(
-                    "¡Ticket creado! Tu código es <strong>{}</strong>. Recibirás un email de confirmación.",
-                    ticket.token,
-                ))
-                return redirect("portal_ticket", company_slug=company_slug, token=ticket.token)
-
-    # Historial: solo con sesión. Antes cualquiera que supiera la URL veía
-    # todos los tickets de la empresa.
-    filter_category = request.GET.get("cat", "")
-    filter_status   = request.GET.get("st", "")
-    if portal_user:
-        history_qs = _visible_tickets_for(portal_user).order_by("-created_at")
-        company_statuses = TicketStatus.objects.filter(tickets__in=history_qs).distinct()
-        if filter_category:
-            history_qs = history_qs.filter(category=filter_category)
-        if filter_status:
-            history_qs = history_qs.filter(status__slug=filter_status)
-    else:
-        history_qs = Ticket.objects.none()
-        company_statuses = TicketStatus.objects.none()
-
-    context = {
-        "company": company,
-        "portal_user": portal_user,
-        "search_form": search_form,
-        "create_form": create_form,
-        "priorities_by_slug": {
-            p.slug: {"name": p.name, "hours": p.sla_hours} for p in TicketPriority.objects.all()
-        },
-        "category_meta": CATEGORY_META,
-        "history_tickets": history_qs,
-        "company_statuses": company_statuses,
-        "filter_category": filter_category,
-        "filter_status": filter_status,
-    }
-    return render(request, "tickets/portal_home.html", context)
-
-
-def portal_ticket(request, company_slug, token):
-    company = get_object_or_404(Company, slug=company_slug, is_active=True)
-    ticket = get_object_or_404(Ticket, token=token, company=company)
-    comment_form = TicketCommentForm()
-
-    if request.method == "POST" and request.POST.get("action") == "csat":
-        portal_user = _get_portal_user(request, company)
-        who = portal_user.name if portal_user else ticket.requester_name
-        answer = request.POST.get("answer", "")
-        if record_csat(ticket, answer, who, request.POST.get("comment", "")):
-            if answer == "yes":
-                messages.success(request, "¡Gracias por confirmar! Cerramos el ticket.")
-            else:
-                messages.success(request, "Gracias por avisar. Reabrimos el ticket y soporte ya recibió tu mensaje.")
-        else:
-            messages.error(request, "Este ticket ya no está esperando esa respuesta.")
-        return redirect("portal_ticket", company_slug=company_slug, token=token)
-
-    if request.method == "POST":
-        comment_form = TicketCommentForm(request.POST)
-        if comment_form.is_valid():
-            portal_user = _get_portal_user(request, company)
-            comment = comment_form.save(commit=False)
-            comment.ticket = ticket
-            # Con sesión firma quien entró (ej: la jefatura respondiendo por alguien);
-            # sin sesión, el enlace del ticket representa al solicitante.
-            comment.author_name = portal_user.name if portal_user else ticket.requester_name
-            comment.author_email = portal_user.email if portal_user else ticket.requester_email
-            comment.is_staff = False
-            comment.is_internal = False
-            comment.save()
-            on_client_reply(ticket, comment.author_name)
-            ticket.send_client_reply_notification(comment)
-            messages.success(request, "Tu mensaje fue enviado.")
-            return redirect("portal_ticket", company_slug=company_slug, token=token)
-
-    public_comments = ticket.comments.filter(is_internal=False).order_by("created_at")
-    context = {
-        "company": company,
-        "ticket": ticket,
-        "asks_csat": ticket.asks_csat(),
-        "csat_hint": request.GET.get("solucionado", ""),
-        "comment_form": comment_form,
-        "public_comments": public_comments,
-        "category_meta": CATEGORY_META,
-    }
-    return render(request, "tickets/portal_ticket.html", context)
-
-
-# ─────────────────────────────────────────────────────────────
 #  EXPORT: PDF & IMAGE
 # ─────────────────────────────────────────────────────────────
 
@@ -769,24 +581,6 @@ def ticket_pdf(request, token):
 @login_required
 def ticket_image(request, token):
     ticket = get_object_or_404(Ticket, token=token)
-    buf = generate_ticket_image(ticket)
-    response = HttpResponse(buf, content_type="image/png")
-    response["Content-Disposition"] = f'attachment; filename="ticket-{ticket.token}.png"'
-    return response
-
-
-def portal_ticket_pdf(request, company_slug, token):
-    company = get_object_or_404(Company, slug=company_slug, is_active=True)
-    ticket = get_object_or_404(Ticket, token=token, company=company)
-    buf = generate_ticket_pdf(ticket)
-    response = HttpResponse(buf, content_type="application/pdf")
-    response["Content-Disposition"] = f'attachment; filename="ticket-{ticket.token}.pdf"'
-    return response
-
-
-def portal_ticket_image(request, company_slug, token):
-    company = get_object_or_404(Company, slug=company_slug, is_active=True)
-    ticket = get_object_or_404(Ticket, token=token, company=company)
     buf = generate_ticket_image(ticket)
     response = HttpResponse(buf, content_type="image/png")
     response["Content-Disposition"] = f'attachment; filename="ticket-{ticket.token}.png"'
@@ -1126,82 +920,3 @@ def inventory_delete(request, pk):
         messages.success(request, f"Equipo {name} eliminado.")
         return redirect("inventory_list")
     return redirect("inventory_detail", pk=pk)
-
-
-# ─────────────────────────────────────────────────────────────
-#  PORTAL LOGIN / INVENTARIO
-# ─────────────────────────────────────────────────────────────
-
-def portal_login(request, company_slug):
-    """
-    Login del portal para cualquier usuario activo de la empresa con contraseña.
-    Usuario: ve sus tickets. Jefatura: ve todos los de la empresa y el inventario.
-    """
-    company = get_object_or_404(Company, slug=company_slug, is_active=True)
-    next_url = _safe_next(request, request.POST.get("next") or request.GET.get("next", ""))
-    default_url = reverse("portal_home", kwargs={"company_slug": company.slug}) + "?tab=history"
-
-    if _get_portal_user(request, company):
-        return redirect(next_url or default_url)
-
-    error = None
-    if request.method == "POST":
-        email    = request.POST.get("email", "").strip().lower()
-        password = request.POST.get("password", "")
-        lock_key = _lockout_key("portal", f"{company.pk}:{email}")
-
-        if _is_locked(lock_key):
-            error = LOCKOUT_MESSAGE
-        else:
-            user = CompanyUser.objects.filter(
-                company=company, email__iexact=email, is_active=True
-            ).first()
-            if user and user.password and user.check_portal_password(password):
-                _clear_failures(lock_key)
-                request.session.cycle_key()  # nueva sesión al entrar (evita fijación de sesión)
-                request.session[_portal_session_key(company.slug)] = {
-                    "user_id": user.pk,
-                    "user_name": user.name,
-                    "user_email": user.email,
-                }
-                return redirect(next_url or default_url)
-
-            if not user:
-                # Mismo costo que verificar una contraseña real, para no delatar
-                # por tiempo de respuesta qué emails existen.
-                make_password(password)
-            _register_failure(lock_key)
-            # Mismo mensaje exista o no el email: no revela quién tiene cuenta.
-            error = "Email o contraseña incorrectos."
-
-    context = {"company": company, "error": error, "next": next_url}
-    return render(request, "tickets/portal_login.html", context)
-
-
-def portal_logout(request, company_slug):
-    request.session.pop(_portal_session_key(company_slug), None)
-    return redirect("portal_home", company_slug=company_slug)
-
-
-def portal_inventory(request, company_slug):
-    company = get_object_or_404(Company, slug=company_slug, is_active=True)
-
-    portal_user = _get_portal_user(request, company)
-    if not portal_user:
-        return redirect(_portal_login_url(company, reverse("portal_inventory", kwargs={"company_slug": company.slug})))
-    if not portal_user.is_manager:
-        messages.error(request, "El inventario está disponible solo para jefatura.")
-        return redirect("portal_home", company_slug=company.slug)
-
-    from .models import Equipment
-
-    # All company equipment
-    equipments = Equipment.objects.filter(company=company).select_related("assigned_to").order_by("device_type", "brand")
-
-    context = {
-        "company": company,
-        "portal_user": portal_user,
-        "equipments": equipments,
-        "my_equipment": equipments.filter(assigned_to=portal_user),
-    }
-    return render(request, "tickets/portal_inventory.html", context)

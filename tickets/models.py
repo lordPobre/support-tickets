@@ -85,7 +85,9 @@ class CompanyUser(models.Model):
     is_manager = models.BooleanField(default=False, verbose_name="Es jefatura",
                                        help_text="Puede acceder al inventario de equipos en el portal")
     password = models.CharField(max_length=128, blank=True, verbose_name="Contraseña del portal",
-                                help_text="Contraseña para acceder al inventario desde el portal")
+                                help_text="Contraseña para entrar al portal")
+    last_login = models.DateTimeField(null=True, blank=True, editable=False, verbose_name="Última entrada al portal")
+    invited_at = models.DateTimeField(null=True, blank=True, editable=False, verbose_name="Invitación enviada")
     created_at = models.DateTimeField(auto_now_add=True)
 
     def set_portal_password(self, raw_password):
@@ -98,6 +100,13 @@ class CompanyUser(models.Model):
 
     def __str__(self):
         return f"{self.name} ({self.company.name})"
+
+    @property
+    def portal_access(self):
+        """Estado del acceso al portal: "active", "invited" o "none"."""
+        if self.password:
+            return "active"
+        return "invited" if self.invited_at else "none"
 
     class Meta:
         verbose_name = "Usuario de empresa"

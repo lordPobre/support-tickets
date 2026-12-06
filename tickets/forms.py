@@ -65,12 +65,12 @@ class TicketPublicForm(forms.ModelForm):
             # category is rendered manually as card buttons in template
             "category": forms.HiddenInput(),
             "subject": forms.TextInput(attrs={
-                "placeholder": "Resumen breve del problema",
+                "placeholder": "Ej: el notebook no enciende",
                 "class": INPUT_CLASS,
             }),
             "description": forms.Textarea(attrs={
-                "placeholder": "Describe el problema con el mayor detalle posible...",
-                "rows": 5,
+                "placeholder": "Qué estabas haciendo, qué mensaje aparece y desde cuándo.",
+                "rows": 4,
                 "class": INPUT_CLASS + " resize-y",
             }),
         }
@@ -161,13 +161,9 @@ class TicketSearchForm(forms.Form):
         max_length=12,
         label="",
         widget=forms.TextInput(attrs={
-            "placeholder": "Ingresa tu código de ticket (ej: A1B2C3D4E5F6)",
-            "class": (
-                "w-full px-4 py-3 rounded-xl border border-slate-200 "
-                "focus:ring-2 focus:ring-indigo-500 focus:border-transparent "
-                "outline-none transition bg-white text-slate-800 "
-                "placeholder-slate-400 uppercase tracking-widest text-center font-mono"
-            ),
+            "placeholder": "Ej: A1B2C3D4E5F6",
+            "class": INPUT_CLASS + " min-h-[46px] font-mono uppercase tracking-widest placeholder:normal-case placeholder:tracking-normal placeholder:font-sans",
+            "autocomplete": "off",
         })
     )
 

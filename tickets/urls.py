@@ -1,5 +1,5 @@
 from django.urls import path
-from . import views, views_panel
+from . import views, views_panel, views_portal
 
 urlpatterns = [
     # Internal Dashboard
@@ -28,12 +28,19 @@ urlpatterns = [
     path("tickets/<str:token>/pdf/", views.ticket_pdf, name="ticket_pdf"),
     path("tickets/<str:token>/image/", views.ticket_image, name="ticket_image"),
 
-    # Public Portal
-    path("portal/<slug:company_slug>/", views.portal_home, name="portal_home"),
-    path("portal/<slug:company_slug>/login/", views.portal_login, name="portal_login"),
-    path("portal/<slug:company_slug>/logout/", views.portal_logout, name="portal_logout"),
-    path("portal/<slug:company_slug>/inventario/", views.portal_inventory, name="portal_inventory"),
-    path("portal/<slug:company_slug>/ticket/<str:token>/", views.portal_ticket, name="portal_ticket"),
-    path("portal/<slug:company_slug>/ticket/<str:token>/pdf/", views.portal_ticket_pdf, name="portal_ticket_pdf"),
-    path("portal/<slug:company_slug>/ticket/<str:token>/image/", views.portal_ticket_image, name="portal_ticket_image"),
+    path("empresas/usuarios/<int:pk>/acceso/", views_portal.company_user_access, name="company_user_access"),
+
+    # Portal del cliente
+    path("portal/<slug:company_slug>/", views_portal.portal_home, name="portal_home"),
+    path("portal/<slug:company_slug>/login/", views_portal.portal_login, name="portal_login"),
+    path("portal/<slug:company_slug>/logout/", views_portal.portal_logout, name="portal_logout"),
+    path("portal/<slug:company_slug>/entrar/<str:token>/", views_portal.portal_magic_login, name="portal_magic_login"),
+    path("portal/<slug:company_slug>/recuperar/", views_portal.portal_password_reset, name="portal_password_reset"),
+    path("portal/<slug:company_slug>/contrasena/<str:token>/", views_portal.portal_set_password, name="portal_set_password"),
+    path("portal/<slug:company_slug>/empresa/", views_portal.portal_company, name="portal_company"),
+    path("portal/<slug:company_slug>/cobros/<int:pk>/pdf/", views_portal.portal_cobro_pdf, name="portal_cobro_pdf"),
+    path("portal/<slug:company_slug>/inventario/", views_portal.portal_inventory, name="portal_inventory"),
+    path("portal/<slug:company_slug>/ticket/<str:token>/", views_portal.portal_ticket, name="portal_ticket"),
+    path("portal/<slug:company_slug>/ticket/<str:token>/pdf/", views_portal.portal_ticket_pdf, name="portal_ticket_pdf"),
+    path("portal/<slug:company_slug>/ticket/<str:token>/image/", views_portal.portal_ticket_image, name="portal_ticket_image"),
 ]
