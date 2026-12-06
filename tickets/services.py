@@ -6,13 +6,14 @@ cambio de estado, cobro o encuesta se comporta igual venga de donde venga.
 """
 import logging
 from datetime import timedelta
+from decimal import ROUND_HALF_UP, Decimal
 
 from django.conf import settings
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 
 from .models import (
-    CLOSED_SLUG, IN_PROGRESS_SLUG, OPEN_SLUG, RESOLVED_SLUG, WAITING_SLUG,
+    CLOSED_SLUG, IN_PROGRESS_SLUG, OPEN_SLUG, RESOLVED_SLUG, WAITING_SLUG, IVA_RATE,
     AppSettings, Cobro, CobroItem, Ticket, TicketComment, TicketStatus,
     send_notification_email,
 )
@@ -180,8 +181,27 @@ def billable_tickets(company=None):
     return qs
 
 
-def emit_cobro(company, ticket_ids, actor):
-    """Crea el cobro con número correlativo del año y marca sus tickets como facturados."""
+def iva_for(subtotal, rate=IVA_RATE):
+    """IVA en pesos, redondeado al peso (los pesos no tienen decimales)."""
+    return (Decimal(subtotal) * rate / 100).quantize(Decimal("1"), rounding=ROUND_HALF_UP)
+
+
+def cobro_amounts(subtotal, add_iva):
+    """(tasa, iva, total) de un cobro con o sin IVA."""
+    rate = IVA_RATE if add_iva else 0
+    iva = iva_for(subtotal, rate) if rate else Decimal(0)
+    return rate, iva, Decimal(subtotal) + iva
+
+
+def due_date_for(issued_on, config=None):
+    days = (config or AppSettings.load()).payment_days
+    return issued_on + timedelta(days=days) if days else None
+
+
+def emit_cobro(company, ticket_ids, actor, add_iva=False):
+    """Crea el cobro con número correlativo del año y marca sus tickets como facturados.
+
+    add_iva suma el IVA al total; se decide en cada cobro."""
     ticket_ids = [int(i) for i in ticket_ids if str(i).isdigit()]
     if not ticket_ids:
         raise BillingError("Marca al menos un ticket para el cobro.")
@@ -198,8 +218,10 @@ def emit_cobro(company, ticket_ids, actor):
             raise BillingError(f"Estos tickets no tienen valor: {', '.join(missing)}.")
 
         local_closed = [timezone.localtime(t.closed_at).date() if t.closed_at else None for t in tickets]
-        total = sum(t.assigned_value for t in tickets)
-        year = timezone.localdate().year
+        subtotal = sum(t.assigned_value for t in tickets)
+        iva_rate, iva_amount, total = cobro_amounts(subtotal, add_iva)
+        today = timezone.localdate()
+        year = today.year
         cobro = None
         for _ in range(5):  # dos emisiones al mismo tiempo pueden pedir el mismo número
             try:
@@ -207,6 +229,7 @@ def emit_cobro(company, ticket_ids, actor):
                     cobro = Cobro.objects.create(
                         number=Cobro.next_number(year), company=company,
                         period_label=period_label_for(local_closed), total=total, issued_by=actor,
+                        iva_rate=iva_rate, iva_amount=iva_amount, due_date=due_date_for(today),
                     )
                 break
             except IntegrityError:
@@ -225,6 +248,16 @@ def emit_cobro(company, ticket_ids, actor):
         for t in tickets:
             t.log_event("billed", f"Incluido en el cobro {cobro.number}", actor=actor)
     return cobro
+
+
+def set_cobro_iva(cobro, add_iva, actor):
+    """Agrega o quita el IVA de un cobro pendiente (sin anularlo ni gastar otro número)."""
+    if cobro.status != Cobro.STATUS_PENDING:
+        raise BillingError("Solo se puede cambiar el IVA de un cobro pendiente de pago.")
+    subtotal = sum(i.value for i in cobro.items.all())
+    cobro.iva_rate, cobro.iva_amount, cobro.total = cobro_amounts(subtotal, add_iva)
+    cobro.save(update_fields=["iva_rate", "iva_amount", "total"])
+    logger.info("[COBRO] %s IVA %s por %s", cobro.number, "agregado" if add_iva else "quitado", actor)
 
 
 def set_cobro_paid(cobro, paid, actor):

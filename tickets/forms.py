@@ -1,5 +1,6 @@
 from django import forms
-from .models import Ticket, TicketComment, CompanyUser
+from .models import AppSettings, Ticket, TicketComment, CompanyUser
+from .rut import clean_rut
 
 
 class MultipleFileInput(forms.ClearableFileInput):
@@ -284,3 +285,48 @@ class CompanyUserPanelForm(forms.ModelForm):
         if taken.exists():
             raise forms.ValidationError(f"Ya hay un usuario con ese email en {self.company.name}.")
         return email
+
+
+class BillingSettingsForm(forms.ModelForm):
+    """Datos del emisor y de pago que salen en los PDF de cobro (Configuración)."""
+
+    class Meta:
+        model = AppSettings
+        fields = [
+            "issuer_name", "issuer_rut", "issuer_address", "issuer_email", "issuer_phone",
+            "bank_name", "bank_account_type", "bank_account_number", "bank_holder", "bank_holder_rut",
+            "payment_email", "payment_days", "cobro_note",
+        ]
+        widgets = {
+            "issuer_name": forms.TextInput(attrs={"class": INPUT_CLASS}),
+            "issuer_rut": forms.TextInput(attrs={"class": INPUT_CLASS, "placeholder": "76.123.456-7", "inputmode": "text"}),
+            "issuer_address": forms.TextInput(attrs={"class": INPUT_CLASS, "placeholder": "Calle 123, oficina 4, Santiago"}),
+            "issuer_email": forms.EmailInput(attrs={"class": INPUT_CLASS}),
+            "issuer_phone": forms.TextInput(attrs={"class": INPUT_CLASS, "placeholder": "+56 9 1234 5678", "inputmode": "tel"}),
+            "bank_name": forms.TextInput(attrs={"class": INPUT_CLASS, "placeholder": "Ej: Banco de Chile"}),
+            "bank_account_type": forms.TextInput(attrs={"class": INPUT_CLASS, "list": "account-types"}),
+            "bank_account_number": forms.TextInput(attrs={"class": INPUT_CLASS, "inputmode": "numeric"}),
+            "bank_holder": forms.TextInput(attrs={"class": INPUT_CLASS}),
+            "bank_holder_rut": forms.TextInput(attrs={"class": INPUT_CLASS, "placeholder": "76.123.456-7"}),
+            "payment_email": forms.EmailInput(attrs={"class": INPUT_CLASS}),
+            "payment_days": forms.NumberInput(attrs={"class": INPUT_CLASS + " w-24 text-right", "min": 0, "max": 90}),
+            "cobro_note": forms.Textarea(attrs={"class": INPUT_CLASS + " resize-y", "rows": 3}),
+        }
+
+    def clean_issuer_rut(self):
+        return clean_rut(self.cleaned_data["issuer_rut"])
+
+    def clean_bank_holder_rut(self):
+        return clean_rut(self.cleaned_data["bank_holder_rut"])
+
+    def clean_issuer_name(self):
+        name = self.cleaned_data["issuer_name"].strip()
+        if not name:
+            raise forms.ValidationError("El cobro necesita el nombre de quien lo emite.")
+        return name
+
+    def clean_payment_days(self):
+        days = self.cleaned_data["payment_days"]
+        if days is None or days > 90:
+            raise forms.ValidationError("Usa entre 0 y 90 días (0 = sin vencimiento).")
+        return days

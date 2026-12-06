@@ -1209,3 +1209,229 @@ class MarcaSolvoTests(Fase4Base):
     def test_firma_de_los_emails(self):
         self.t_ana.send_status_update_email("En progreso")
         self.assertTrue(mail.outbox[-1].body.endswith("Enviado con Solvo"))
+
+
+# ─────────────────────────────────────────────────────────────
+#  PDF de cobro estilo B, IVA por cobro y datos del emisor
+# ─────────────────────────────────────────────────────────────
+
+import io  # noqa: E402
+
+from django.core.exceptions import ValidationError  # noqa: E402
+
+from .exports import _chunks, generate_ticket_pdf, render_cobro_pdf  # noqa: E402
+from .models import CobroItem  # noqa: E402
+from .rut import clean_rut  # noqa: E402
+from .services import emit_cobro, iva_for  # noqa: E402
+
+
+def pdf_text(content):
+    """Texto y número de páginas del PDF; None si pypdf no está instalado (solo se usa en tests)."""
+    try:
+        from pypdf import PdfReader
+    except ImportError:
+        return None, None
+    reader = PdfReader(io.BytesIO(content))
+    return "\n".join(page.extract_text() for page in reader.pages), len(reader.pages)
+
+
+class CobroPdfIvaTests(Fase4Base):
+    def setUp(self):
+        super().setUp()
+        self.client.force_login(self.staff)
+        self.a = self.make_ticket("Teclado no responde", status=self.closed, value=Decimal("30000"))
+        self.b = self.make_ticket("Impresora sin red", status=self.closed, value=Decimal("15000"))
+        config = AppSettings.load()
+        config.issuer_rut = "76.086.428-5"
+        config.bank_name = "Banco de Chile"
+        config.bank_account_number = "00-123-45678-09"
+        config.save()
+        self.company.rut = "77.123.456-9"
+        self.company.save()
+
+    def emit(self, *tickets, add_iva=False):
+        data = {"company": str(self.company.pk), "period": "all", "tickets": [str(t.pk) for t in tickets]}
+        if add_iva:
+            data["add_iva"] = "1"
+        return self.client.post(reverse("cobro_new"), data)
+
+    def assertPdf(self, content, *needles, absent=()):
+        self.assertTrue(content.startswith(b"%PDF"))
+        text, _ = pdf_text(content)
+        if text is None:
+            return
+        for needle in needles:
+            self.assertIn(needle, text)
+        for needle in absent:
+            self.assertNotIn(needle, text)
+
+    # ── RUT ──────────────────────────────────────────────────
+    def test_rut_se_valida_y_se_formatea(self):
+        self.assertEqual(clean_rut("760864285"), "76.086.428-5")
+        self.assertEqual(clean_rut(" 76086428-5 "), "76.086.428-5")
+        self.assertEqual(clean_rut("10000013-k"), "10.000.013-K")
+        self.assertEqual(clean_rut(""), "")
+        with self.assertRaises(ValidationError):
+            clean_rut("76.086.428-4")  # dígito verificador incorrecto
+        with self.assertRaises(ValidationError):
+            clean_rut("hola")
+        company = Company(name="X", slug="x", contact_email="x@x.cl", rut="771234569")
+        company.full_clean()
+        self.assertEqual(company.rut, "77.123.456-9")
+
+    # ── IVA ──────────────────────────────────────────────────
+    def test_iva_redondea_al_peso(self):
+        self.assertEqual(iva_for(Decimal("10005")), Decimal("1901"))  # 1900,95
+        self.assertEqual(iva_for(Decimal("45000")), Decimal("8550"))
+
+    def test_emitir_sin_iva_por_defecto(self):
+        self.emit(self.a, self.b)
+        cobro = Cobro.objects.get()
+        self.assertEqual((cobro.iva_rate, cobro.iva_amount, cobro.total), (0, 0, Decimal("45000")))
+        self.assertEqual(cobro.due_date, timezone.localdate() + timedelta(days=15))
+
+    def test_emitir_con_iva(self):
+        self.emit(self.a, self.b, add_iva=True)
+        cobro = Cobro.objects.get()
+        self.assertEqual(cobro.iva_rate, 19)
+        self.assertEqual(cobro.subtotal, Decimal("45000"))
+        self.assertEqual(cobro.iva_amount, Decimal("8550"))
+        self.assertEqual(cobro.total, Decimal("53550"))
+        r = self.client.get(reverse("cobro_detail", args=[cobro.pk]))
+        self.assertContains(r, "IVA 19%")
+        self.assertContains(r, "$ 53.550")
+        self.assertContains(r, "Quitar IVA")
+
+    def test_agregar_y_quitar_iva_a_un_cobro_pendiente(self):
+        self.emit(self.a, self.b)
+        cobro = Cobro.objects.get()
+        url = reverse("cobro_action", args=[cobro.pk])
+        self.client.post(url, {"action": "iva_on"})
+        cobro.refresh_from_db()
+        self.assertEqual((cobro.iva_rate, cobro.total), (19, Decimal("53550")))
+        self.client.post(url, {"action": "iva_off"})
+        cobro.refresh_from_db()
+        self.assertEqual((cobro.iva_rate, cobro.iva_amount, cobro.total), (0, 0, Decimal("45000")))
+        # pagado: ya no se toca
+        self.client.post(url, {"action": "pay"})
+        self.client.post(url, {"action": "iva_on"})
+        cobro.refresh_from_db()
+        self.assertEqual(cobro.total, Decimal("45000"))
+
+    def test_sin_dias_de_pago_no_hay_vencimiento(self):
+        config = AppSettings.load()
+        config.payment_days = 0
+        config.save()
+        cobro = emit_cobro(self.company, [self.a.pk], "carlos")
+        self.assertIsNone(cobro.due_date)
+
+    def test_formulario_de_emision_muestra_iva_y_aviso_de_datos_de_pago(self):
+        r = self.client.get(reverse("cobro_new"), {"company": self.company.pk})
+        self.assertContains(r, 'name="add_iva"')
+        self.assertNotContains(r, "saldrá sin datos para transferencia")
+        AppSettings.objects.update(bank_account_number="")
+        r = self.client.get(reverse("cobro_new"), {"company": self.company.pk})
+        self.assertContains(r, "saldrá sin datos para transferencia")
+
+    # ── PDF ──────────────────────────────────────────────────
+    def test_pdf_de_cobro_pendiente_con_iva(self):
+        self.emit(self.a, self.b, add_iva=True)
+        cobro = Cobro.objects.get()
+        pdf = self.client.get(reverse("cobro_pdf", args=[cobro.pk]))
+        self.assertEqual(pdf["Content-Type"], "application/pdf")
+        self.assertPdf(pdf.content, "Cobro de soporte", cobro.number, "Pendiente de pago", "Subtotal neto",
+                       "IVA 19%", "$ 53.550", "RUT 77.123.456-9", "RUT 76.086.428-5",
+                       "Datos para transferencia", "00-123-45678-09", "Página 1 de 1")
+
+    def test_pdf_pagado_y_anulado(self):
+        self.emit(self.a)
+        cobro = Cobro.objects.get()
+        url = reverse("cobro_action", args=[cobro.pk])
+        self.client.post(url, {"action": "pay"})
+        pdf = self.client.get(reverse("cobro_pdf", args=[cobro.pk]))
+        self.assertPdf(pdf.content, "Pagado", "Pago recibido", absent=["Datos para transferencia"])
+        self.client.post(url, {"action": "unpay"})
+        self.client.post(url, {"action": "void"})
+        pdf = self.client.get(reverse("cobro_pdf", args=[cobro.pk]))
+        self.assertPdf(pdf.content, "Anulado", "no debe pagarse", absent=["Datos para transferencia"])
+
+    def test_pdf_sin_cuenta_no_muestra_datos_de_pago(self):
+        AppSettings.objects.update(bank_account_number="")
+        cobro = emit_cobro(self.company, [self.a.pk], "carlos")
+        self.assertPdf(render_cobro_pdf(cobro).read(), "Cobro de soporte", absent=["Datos para transferencia"])
+
+    def test_pdf_largo_repite_encabezado_en_cada_pagina(self):
+        cobro = emit_cobro(self.company, [self.a.pk], "carlos")
+        CobroItem.objects.bulk_create([
+            CobroItem(cobro=cobro, token=f"TK{n:010d}", subject=f"Ticket de prueba {n}", category="software",
+                      requester="Ana", closed_at=timezone.now(), value=Decimal("1000"))
+            for n in range(60)
+        ])
+        content = render_cobro_pdf(cobro).read()
+        text, pages = pdf_text(content)
+        self.assertTrue(content.startswith(b"%PDF"))
+        if text is not None:
+            self.assertGreater(pages, 1)
+            self.assertIn(f"Página 2 de {pages}", text)
+            self.assertIn(f"Cobro de soporte · {cobro.number}", text)  # encabezado reducido
+
+    def test_vista_previa_con_iva(self):
+        r = self.client.post(reverse("cobro_preview_pdf"), {
+            "company": str(self.company.pk), "period": "all", "tickets": [str(self.a.pk)], "add_iva": "1",
+        })
+        self.assertPdf(r.content, "Borrador", "IVA 19%", "$ 35.700")
+        self.assertFalse(Cobro.objects.exists())
+
+    def test_portal_descarga_el_mismo_pdf(self):
+        cobro = emit_cobro(self.company, [self.a.pk], "carlos", add_iva=True)
+        self.portal_login("jefe@vc.cl", "clave-jefe")
+        r = self.client.get(reverse("portal_cobro_pdf", args=["vcchile", cobro.pk]))
+        self.assertPdf(r.content, cobro.number, "IVA 19%")
+        page = self.client.get(reverse("portal_company", args=["vcchile"]))
+        self.assertContains(page, "con IVA")
+
+    def test_comprobante_del_ticket(self):
+        TicketComment.objects.create(ticket=self.a, author_name="Ana", author_email="ana@vc.cl",
+                                     message="Gracias, quedó funcionando")
+        TicketComment.objects.create(ticket=self.a, author_name="Carlos", author_email="c@p.cl", is_staff=True,
+                                     is_internal=True, message="NOTA INTERNA: cobrar visita extra")
+        TicketComment.objects.create(ticket=self.a, author_name="Carlos", author_email="c@p.cl", is_staff=True,
+                                     message="log:\n" + "\n".join(f"línea {n} " + "x" * 90 for n in range(300)))
+        content = generate_ticket_pdf(self.a).read()
+        text, pages = pdf_text(content)
+        self.assertTrue(content.startswith(b"%PDF"))
+        if text is not None:
+            self.assertIn("Comprobante de servicio", text)
+            self.assertIn("Gracias, quedó funcionando", text)
+            self.assertNotIn("NOTA INTERNA", text)
+            self.assertIn("línea 299", text)  # un mensaje enorme se parte entre páginas sin romper el PDF
+            self.assertGreater(pages, 2)
+
+    def test_partir_textos_largos(self):
+        blocks = _chunks("a" * 2000)
+        self.assertTrue(all(len(b) <= 420 for b in blocks))
+        self.assertEqual("".join(blocks), "a" * 2000)
+        self.assertEqual(_chunks(""), [""])
+        self.assertTrue(all(b.count("\n") < 10 for b in _chunks("\n".join(["x"] * 100))))
+
+    # ── Configuración ────────────────────────────────────────
+    def test_configuracion_guarda_datos_para_cobros(self):
+        data = {
+            "section": "billing", "issuer_name": "Perseus Technology SpA", "issuer_rut": "760864285",
+            "issuer_address": "", "issuer_email": "soporte@perseustechnology.dev", "issuer_phone": "",
+            "bank_name": "Banco Estado", "bank_account_type": "Cuenta vista", "bank_account_number": "123",
+            "bank_holder": "", "bank_holder_rut": "", "payment_email": "", "payment_days": "30",
+            "cobro_note": "Nota",
+        }
+        r = self.client.post(reverse("app_settings"), data)
+        self.assertEqual(r.status_code, 302)
+        config = AppSettings.load()
+        self.assertEqual(config.issuer_rut, "76.086.428-5")
+        self.assertEqual(config.payment_days, 30)
+        self.assertIn(("Cuenta vista", "123"), config.payment_rows)
+        self.assertIn(("Titular", "Perseus Technology SpA"), config.payment_rows)  # sin titular usa el emisor
+
+        r = self.client.post(reverse("app_settings"), {**data, "issuer_rut": "76.086.428-4"})
+        self.assertEqual(r.status_code, 400)
+        self.assertContains(r, "dígito verificador", status_code=400)
+        self.assertEqual(AppSettings.load().issuer_rut, "76.086.428-5")

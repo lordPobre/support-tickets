@@ -2,10 +2,13 @@ import logging
 import uuid
 from datetime import timedelta
 
+from django.core.exceptions import ValidationError
 from django.db import models
 from django.utils import timezone
 from django.core.mail import send_mail
 from django.conf import settings
+
+from .rut import clean_rut, validate_rut
 
 logger = logging.getLogger(__name__)
 
@@ -60,11 +63,20 @@ class Company(models.Model):
     logo = models.FileField(upload_to="companies/logos/", blank=True, null=True)
     phone = models.CharField(max_length=30, blank=True)
     address = models.TextField(blank=True)
+    rut = models.CharField(max_length=12, blank=True, verbose_name="RUT", validators=[validate_rut],
+                           help_text="Aparece en los cobros. Ej: 76.123.456-7")
     is_active = models.BooleanField(default=True, verbose_name="Activa")
     created_at = models.DateTimeField(auto_now_add=True)
 
     def __str__(self):
         return self.name
+
+    def clean(self):
+        super().clean()
+        try:
+            self.rut = clean_rut(self.rut)
+        except ValidationError:
+            pass  # el validador del campo ya informa el error
 
     def open_tickets_count(self):
         return self.tickets.exclude(status__is_closed_state=True).count()
@@ -672,8 +684,13 @@ class Equipment(models.Model):
 #  COBROS
 # ─────────────────────────────────────────────────────────────
 
+IVA_RATE = 19  # % de IVA en Chile; se guarda en cada cobro por si cambia
+
+
 class Cobro(models.Model):
-    """Agrupa tickets resueltos de una empresa en un documento con número y PDF."""
+    """Agrupa tickets resueltos de una empresa en un documento con número y PDF.
+
+    total es lo que se cobra: la suma de los tickets más el IVA si el cobro lo lleva."""
     STATUS_PENDING = "pending"
     STATUS_PAID = "paid"
     STATUS_VOID = "void"
@@ -688,6 +705,10 @@ class Cobro(models.Model):
     period_label = models.CharField(max_length=60, verbose_name="Período")
     status = models.CharField(max_length=10, choices=STATUS_CHOICES, default=STATUS_PENDING, verbose_name="Estado")
     total = models.DecimalField(max_digits=12, decimal_places=2, default=0, verbose_name="Total (CLP)")
+    iva_rate = models.PositiveSmallIntegerField(default=0, verbose_name="IVA (%)",
+                                                help_text="0 = el cobro no lleva IVA")
+    iva_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0, verbose_name="IVA (CLP)")
+    due_date = models.DateField(null=True, blank=True, verbose_name="Vence")
     issued_at = models.DateTimeField(default=timezone.now, verbose_name="Emitido")
     issued_by = models.CharField(max_length=200, blank=True, verbose_name="Emitido por")
     paid_at = models.DateTimeField(null=True, blank=True, verbose_name="Pagado el")
@@ -696,6 +717,15 @@ class Cobro(models.Model):
 
     def __str__(self):
         return f"{self.number} · {self.company.name}"
+
+    @property
+    def subtotal(self):
+        """Suma de los tickets, sin IVA."""
+        return self.total - self.iva_amount
+
+    @property
+    def has_iva(self):
+        return self.iva_rate > 0
 
     @staticmethod
     def next_number(year):
@@ -741,6 +771,12 @@ class CobroItem(models.Model):
 #  CONFIGURACIÓN
 # ─────────────────────────────────────────────────────────────
 
+DEFAULT_COBRO_NOTE = (
+    "Este documento detalla los servicios de soporte prestados en el período. "
+    "No es un documento tributario: la factura se emite por separado."
+)
+
+
 class AppSettings(models.Model):
     """Reglas que se editan desde Configuración. Siempre una sola fila (pk=1)."""
     csat_enabled = models.BooleanField(
@@ -753,6 +789,25 @@ class AppSettings(models.Model):
     reminder_days = models.PositiveSmallIntegerField(default=3, verbose_name="Días esperando antes del recordatorio")
     automations_ran_at = models.DateTimeField(null=True, blank=True, editable=False)
 
+    # Datos que van en los PDF de cobro y comprobantes
+    issuer_name = models.CharField(max_length=120, default="Perseus Technology", verbose_name="Nombre o razón social")
+    issuer_rut = models.CharField(max_length=12, blank=True, verbose_name="RUT", validators=[validate_rut])
+    issuer_address = models.CharField(max_length=200, blank=True, verbose_name="Dirección")
+    issuer_email = models.EmailField(blank=True, default="soporte@perseustechnology.dev", verbose_name="Email")
+    issuer_phone = models.CharField(max_length=30, blank=True, verbose_name="Teléfono")
+    bank_name = models.CharField(max_length=80, blank=True, verbose_name="Banco")
+    bank_account_type = models.CharField(max_length=40, blank=True, default="Cuenta corriente", verbose_name="Tipo de cuenta")
+    bank_account_number = models.CharField(max_length=40, blank=True, verbose_name="Número de cuenta")
+    bank_holder = models.CharField(max_length=120, blank=True, verbose_name="Titular",
+                                   help_text="Si queda vacío se usa el nombre del emisor")
+    bank_holder_rut = models.CharField(max_length=12, blank=True, verbose_name="RUT del titular",
+                                       validators=[validate_rut], help_text="Si queda vacío se usa el RUT del emisor")
+    payment_email = models.EmailField(blank=True, verbose_name="Enviar comprobante de pago a",
+                                      help_text="Si queda vacío se usa el email del emisor")
+    payment_days = models.PositiveSmallIntegerField(default=15, verbose_name="Días para pagar",
+                                                    help_text="0 = el cobro no muestra vencimiento")
+    cobro_note = models.TextField(blank=True, default=DEFAULT_COBRO_NOTE, verbose_name="Nota al pie del cobro")
+
     def __str__(self):
         return "Configuración"
 
@@ -760,6 +815,20 @@ class AppSettings(models.Model):
     def load(cls):
         obj, _ = cls.objects.get_or_create(pk=1)
         return obj
+
+    @property
+    def payment_rows(self):
+        """Filas de "Datos para transferencia"; vacío si falta el número de cuenta."""
+        if not self.bank_account_number.strip():
+            return []
+        rows = [
+            ("Banco", self.bank_name),
+            (self.bank_account_type or "Cuenta", self.bank_account_number),
+            ("Titular", self.bank_holder or self.issuer_name),
+            ("RUT", self.bank_holder_rut or self.issuer_rut),
+            ("Comprobante a", self.payment_email or self.issuer_email),
+        ]
+        return [(k, v) for k, v in rows if v]
 
     class Meta:
         verbose_name = "Configuración"

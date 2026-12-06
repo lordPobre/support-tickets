@@ -1,0 +1,6 @@
+<div class="{{ wrap|default:'' }}">
+  <label for="{{ field.id_for_label }}" class="label">{{ field.label }}</label>
+  {{ field }}
+  {% if field.errors %}<p class="mt-1 text-xs text-red-700" role="alert">{{ field.errors.0 }}</p>
+  {% elif field.help_text %}<p class="help">{{ field.help_text }}</p>{% endif %}
+</div>

@@ -62,6 +62,68 @@
         <button type="submit" class="btn-secondary btn-sm mt-3">Guardar estados</button>
       </form>
     </section>
+
+    <!-- Datos para cobros -->
+    <section id="billing" class="card p-5" aria-labelledby="billing-title">
+      <div class="flex flex-wrap items-start gap-2">
+        <div class="mr-auto flex flex-col gap-1">
+          <h2 id="billing-title" class="card-title">Datos para cobros</h2>
+          <p class="text-[13px] text-slate-600">Salen en el PDF de cada cobro y en los comprobantes de ticket, también al volver a descargar un cobro ya emitido. Solo el nombre es obligatorio.</p>
+        </div>
+      </div>
+      {% with f=billing_form %}
+      <form method="post" class="mt-3 flex flex-col gap-5" novalidate>
+        {% csrf_token %}<input type="hidden" name="section" value="billing" />
+        {% if f.errors %}<div role="alert" class="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-800">Revisa los campos marcados.</div>{% endif %}
+
+        <fieldset class="flex flex-col gap-3">
+          <legend class="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-600">Quién emite</legend>
+          <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            {% include "tickets/partials/settings_field.html" with field=f.issuer_name %}
+            {% include "tickets/partials/settings_field.html" with field=f.issuer_rut %}
+            {% include "tickets/partials/settings_field.html" with field=f.issuer_address wrap="sm:col-span-2" %}
+            {% include "tickets/partials/settings_field.html" with field=f.issuer_email %}
+            {% include "tickets/partials/settings_field.html" with field=f.issuer_phone %}
+          </div>
+        </fieldset>
+
+        <hr class="border-slate-100" />
+        <fieldset class="flex flex-col gap-3">
+          <legend class="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-600">Datos para transferencia</legend>
+          <p class="-mt-1 text-xs text-slate-600">Sin número de cuenta, el PDF no muestra este recuadro.</p>
+          <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            {% include "tickets/partials/settings_field.html" with field=f.bank_name %}
+            {% include "tickets/partials/settings_field.html" with field=f.bank_account_type %}
+            {% include "tickets/partials/settings_field.html" with field=f.bank_account_number wrap="sm:col-span-2" %}
+            {% include "tickets/partials/settings_field.html" with field=f.bank_holder %}
+            {% include "tickets/partials/settings_field.html" with field=f.bank_holder_rut %}
+            {% include "tickets/partials/settings_field.html" with field=f.payment_email wrap="sm:col-span-2" %}
+          </div>
+          <datalist id="account-types">
+            <option value="Cuenta corriente"></option><option value="Cuenta vista"></option>
+            <option value="Cuenta RUT"></option><option value="Cuenta de ahorro"></option>
+          </datalist>
+        </fieldset>
+
+        <hr class="border-slate-100" />
+        <fieldset class="flex flex-col gap-3">
+          <legend class="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-600">Plazo y nota</legend>
+          <div>
+            <label for="{{ f.payment_days.id_for_label }}" class="label">{{ f.payment_days.label }}</label>
+            <span class="flex items-center gap-2 text-[13px] text-slate-700">{{ f.payment_days }} días desde la emisión</span>
+            {% if f.payment_days.errors %}<p class="mt-1 text-xs text-red-700" role="alert">{{ f.payment_days.errors.0 }}</p>
+            {% else %}<p class="help">{{ f.payment_days.help_text }}. Se fija al emitir: cambiarlo no mueve cobros ya emitidos.</p>{% endif %}
+          </div>
+          {% include "tickets/partials/settings_field.html" with field=f.cobro_note %}
+        </fieldset>
+
+        <div class="flex flex-wrap items-center gap-3">
+          <button type="submit" class="btn-secondary btn-sm w-fit">Guardar datos para cobros</button>
+          {% if last_cobro %}<a href="{% url 'cobro_pdf' last_cobro.pk %}" class="btn-ghost btn-sm">{% icon "download" "w-4 h-4" %} Ver cómo queda ({{ last_cobro.number }})</a>{% endif %}
+        </div>
+      </form>
+      {% endwith %}
+    </section>
   </div>
 
   <div class="flex flex-col gap-4">
@@ -173,4 +235,10 @@
     </section>
   </div>
 </div>
+{% endblock %}
+
+{% block extra_js %}
+{% if billing_form.errors %}
+<script>document.getElementById('billing').scrollIntoView({ block: 'start' });</script>
+{% endif %}
 {% endblock %}

@@ -51,7 +51,7 @@
           <td class="font-semibold">{{ c.company.name }}</td>
           <td class="text-slate-700">{{ c.period_label }}</td>
           <td class="text-right tabular-nums">{{ c.items_count }}</td>
-          <td class="text-right font-semibold tabular-nums {% if c.status == 'void' %}text-slate-500 line-through{% endif %}">{{ c.total|clp }}</td>
+          <td class="text-right font-semibold tabular-nums {% if c.status == 'void' %}text-slate-500 line-through{% endif %}">{{ c.total|clp }}{% if c.iva_rate %}<span class="block text-[11px] font-normal text-slate-600">con IVA</span>{% endif %}</td>
           <td class="whitespace-nowrap text-slate-700">{{ c.issued_at|date:"d/m/Y" }}</td>
           <td>{% include "tickets/partials/cobro_status.html" with cobro=c %}</td>
           <td>

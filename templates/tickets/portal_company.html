@@ -54,7 +54,7 @@
     <div class="flex items-center gap-2.5 rounded-[10px] border border-slate-200 p-3">
       <div class="flex min-w-0 flex-1 flex-col gap-0.5">
         <span class="text-[13px] font-semibold">{{ c.period_label }}</span>
-        <span class="text-xs {% if c.status == 'paid' %}text-emerald-700{% else %}text-amber-800{% endif %}">{{ c.total|clp }} · {% if c.status == 'paid' %}pagado{% else %}pendiente de pago{% endif %}</span>
+        <span class="text-xs {% if c.status == 'paid' %}text-emerald-700{% else %}text-amber-800{% endif %}">{{ c.total|clp }}{% if c.iva_rate %} con IVA{% endif %} · {% if c.status == 'paid' %}pagado{% else %}pendiente de pago{% endif %}</span>
       </div>
       <a href="{% url 'portal_cobro_pdf' company.slug c.pk %}" class="btn-secondary btn-sm" aria-label="Descargar PDF de {{ c.number }}">PDF</a>
     </div>

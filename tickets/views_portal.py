@@ -19,7 +19,7 @@ from django.utils.html import format_html
 from django.views.decorators.http import require_POST
 
 from . import portal_auth
-from .exports import build_billing_pdf, generate_ticket_image, generate_ticket_pdf
+from .exports import generate_ticket_image, generate_ticket_pdf, render_cobro_pdf
 from .forms import TicketCommentForm, TicketPublicForm, TicketSearchForm
 from .models import (
     CLOSED_SLUG, OPEN_SLUG, RESOLVED_SLUG, WAITING_SLUG,
@@ -400,14 +400,7 @@ def portal_cobro_pdf(request, company_slug, pk):
     cobro = get_object_or_404(Cobro, pk=pk, company=company)
     if cobro.status == Cobro.STATUS_VOID:
         raise Http404
-    rows = [
-        {"token": i.token, "subject": i.subject, "category": i.category,
-         "status": timezone.localtime(i.closed_at).strftime("%d/%m/%Y") if i.closed_at else "—",
-         "value": i.value}
-        for i in cobro.items.all()
-    ]
-    buffer = build_billing_pdf(company.name, rows, timezone.localtime(cobro.issued_at),
-                               number=cobro.number, period=cobro.period_label, fourth_header="Cerrado")
+    buffer = render_cobro_pdf(cobro)
     response = HttpResponse(buffer.read(), content_type="application/pdf")
     response["Content-Disposition"] = f'attachment; filename="{cobro.number}.pdf"'
     return response
