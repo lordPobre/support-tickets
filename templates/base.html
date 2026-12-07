@@ -132,6 +132,14 @@
     </div>
     {% endif %}
 
+    {% if backup_reminder %}
+    <div class="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-amber-200 bg-amber-50 px-4 py-2 text-[13px] text-amber-900 lg:px-6" role="note">
+      {% icon "alert" "w-4 h-4 flex-shrink-0" %}
+      <span class="flex-1">{{ backup_reminder }} Si el servidor falla, es la única copia que tendrías.</span>
+      <a href="{% url 'app_settings' %}#backup" class="font-semibold text-amber-900 underline underline-offset-2 hover:text-amber-950">Descargar respaldo</a>
+    </div>
+    {% endif %}
+
     <main id="main" class="min-w-0 flex-1">{% block content %}{% endblock %}</main>
   </div>
 </div>

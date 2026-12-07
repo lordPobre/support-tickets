@@ -1564,3 +1564,123 @@ class RespaldoBaseTests(TestCase):
             self.assertEqual(backups[0].name, "db-20000103-000000.sqlite3")
             with sqlite3.connect(backups[-1]) as conn:
                 self.assertEqual(conn.execute("select x from t").fetchone(), (42,))
+
+
+# ─────────────────────────────────────────────────────────────
+#  Credenciales filtradas, revisión de seguridad y respaldo descargable
+# ─────────────────────────────────────────────────────────────
+
+import importlib  # noqa: E402
+import tempfile  # noqa: E402
+import zipfile  # noqa: E402
+
+from django.apps import apps as django_apps  # noqa: E402
+from django.core.management.base import CommandError  # noqa: E402
+
+from . import security  # noqa: E402
+from .checks import secret_key_not_public  # noqa: E402
+
+
+class CredencialesFiltradasTests(TestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create_superuser("clopez", "c@p.dev", "vieja-clave")
+        # Simula que su hash es el publicado (el real solo está como huella)
+        self.leaked = mock.patch.object(security, "LEAKED_PASSWORD_HASHES",
+                                        {security.fingerprint(self.user.password)})
+        self.leaked.start()
+        self.addCleanup(self.leaked.stop)
+
+    def test_la_migracion_inutiliza_solo_la_contrasena_publicada(self):
+        other = get_user_model().objects.create_user("ana", password="otra-clave")
+        migration = importlib.import_module("tickets.migrations.0014_invalidar_contrasena_filtrada")
+        with mock.patch("builtins.print"):
+            migration.invalidate(django_apps, None)
+        self.user.refresh_from_db()
+        other.refresh_from_db()
+        self.assertFalse(self.user.has_usable_password())
+        self.assertTrue(other.check_password("otra-clave"))
+
+    def test_revisar_seguridad_detiene_el_despliegue(self):
+        out = io.StringIO()
+        with self.assertRaises(CommandError):
+            call_command("revisar_seguridad", stdout=out)
+        self.assertIn("changepassword clopez", out.getvalue())
+
+    def test_revisar_seguridad_avisa_sin_detener(self):
+        self.leaked.stop()
+        out = io.StringIO()
+        call_command("revisar_seguridad", stdout=out)
+        self.assertIn("Sin problemas graves", out.getvalue())
+        self.assertIn("Nunca has descargado un respaldo", out.getvalue())
+        self.leaked.start()
+
+    @override_settings(DEBUG=False, SECRET_KEY="django-insecure-solo-para-desarrollo-local")
+    def test_secret_key_publicada(self):
+        self.assertEqual([e.id for e in secret_key_not_public(None)], ["solvo.E001"])
+        with self.assertRaises(CommandError):
+            call_command("revisar_seguridad", stdout=io.StringIO())
+
+    @override_settings(DEBUG=False, SECRET_KEY="otra-clave-larga-y-privada-para-produccion-1234567890")
+    def test_secret_key_privada(self):
+        self.assertEqual(secret_key_not_public(None), [])
+
+
+class RespaldoDescargableTests(Fase4Base):
+    def setUp(self):
+        super().setUp()
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.db = Path(self.tmp.name) / "db.sqlite3"
+        import sqlite3
+        with sqlite3.connect(self.db) as conn:
+            conn.execute("create table t (x)")
+            conn.execute("insert into t values ('dato')")
+        media = Path(self.tmp.name) / "media" / "logos"
+        media.mkdir(parents=True)
+        (media / "vc.png").write_bytes(b"png")
+        for target in ("tickets.backup.sqlite_path", "tickets.views_panel.sqlite_path",
+                       "tickets.context_processors.sqlite_path"):
+            patcher = mock.patch(target, return_value=self.db)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.admin = get_user_model().objects.create_superuser("jefe", "j@p.dev", "clave-jefe")
+
+    @override_settings(MEDIA_ROOT="/no-existe")
+    def test_solo_superusuarios_y_por_post(self):
+        self.client.force_login(self.staff)
+        self.assertEqual(self.client.post(reverse("backup_download")).status_code, 403)
+        self.client.force_login(self.admin)
+        self.assertEqual(self.client.get(reverse("backup_download")).status_code, 405)
+
+    def test_descarga_base_archivos_y_registra_la_fecha(self):
+        self.client.force_login(self.admin)
+        with self.settings(MEDIA_ROOT=Path(self.tmp.name) / "media"):
+            r = self.client.post(reverse("backup_download"))
+            self.assertEqual(r.status_code, 200)
+            self.assertIn("attachment", r["Content-Disposition"])
+            content = b"".join(r.streaming_content)
+        with zipfile.ZipFile(io.BytesIO(content)) as zf:
+            names = set(zf.namelist())
+            self.assertIn("db.sqlite3", names)
+            self.assertIn("media/logos/vc.png", names)
+            self.assertIn("LEEME.txt", names)
+            restored = Path(self.tmp.name) / "restaurada.sqlite3"
+            restored.write_bytes(zf.read("db.sqlite3"))
+        import sqlite3
+        with sqlite3.connect(restored) as conn:
+            self.assertEqual(conn.execute("select x from t").fetchone(), ("dato",))
+        self.assertIsNotNone(AppSettings.load().backup_downloaded_at)
+
+    def test_aviso_en_el_panel_hasta_descargar(self):
+        self.client.force_login(self.admin)
+        self.assertContains(self.client.get(reverse("dashboard")), "Todavía no tienes un respaldo")
+        AppSettings.load()
+        AppSettings.objects.update(backup_downloaded_at=timezone.now() - timedelta(days=9))
+        self.assertContains(self.client.get(reverse("dashboard")), "Hace 9 días que no descargas")
+        AppSettings.objects.update(backup_downloaded_at=timezone.now())
+        self.assertNotContains(self.client.get(reverse("dashboard")), "Descargar respaldo")
+        # quien no es superusuario no ve el aviso ni la sección
+        self.client.force_login(self.staff)
+        AppSettings.objects.update(backup_downloaded_at=None)
+        self.assertNotContains(self.client.get(reverse("dashboard")), "Descargar respaldo")
+        self.assertNotContains(self.client.get(reverse("app_settings")), 'id="backup"')

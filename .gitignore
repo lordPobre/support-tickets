@@ -46,3 +46,7 @@ db.sqlite3
 
 # Logs
 *.log
+
+# deploy.sh
+.ultimo-despliegue
+respaldos/

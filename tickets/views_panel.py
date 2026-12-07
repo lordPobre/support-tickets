@@ -2,20 +2,23 @@
 Pantallas del panel agregadas en la fase 4: cobros, tablero, búsqueda rápida
 (Ctrl+K), empresas y configuración.
 """
+import logging
 from datetime import datetime, timedelta
 from urllib.parse import urlencode
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.db.models import Count, Q, Sum
-from django.http import HttpResponse, JsonResponse
+from django.core.exceptions import PermissionDenied
+from django.http import FileResponse, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_POST
 
-from .exports import render_cobro_draft_pdf, render_cobro_pdf
 from . import portal_auth
+from .backup import build_backup_zip, media_is_local, sqlite_path
+from .exports import render_cobro_draft_pdf, render_cobro_pdf
 from .forms import BillingSettingsForm, CompanyUserPanelForm
 from .models import (
     IVA_RATE, RESOLVED_SLUG, AppSettings, CannedResponse, Cobro, Company, CompanyUser, Equipment, Ticket,
@@ -26,6 +29,8 @@ from .services import (
     month_label, period_label_for, run_automations, set_cobro_iva, set_cobro_paid, void_cobro,
 )
 from .views import _actor, _safe_next
+
+logger = logging.getLogger(__name__)
 
 
 def _is_ajax(request):
@@ -510,4 +515,24 @@ def _render_settings(request, config, billing_form=None):
         "canned": CannedResponse.objects.order_by("-is_active", "-times_used", "title"),
         "billing_form": billing_form or BillingSettingsForm(instance=config),
         "last_cobro": Cobro.objects.exclude(status=Cobro.STATUS_VOID).first(),
+        "backup_available": sqlite_path() is not None,
+        "backup_includes_media": media_is_local(),
     }, status=400 if billing_form is not None else 200)
+
+
+@login_required
+@require_POST
+def backup_download(request):
+    """Respaldo completo para guardar fuera del servidor. Solo superusuarios:
+    trae todos los datos, incluidos los hashes de contraseñas."""
+    if not request.user.is_superuser:
+        raise PermissionDenied
+    if sqlite_path() is None:
+        messages.info(request, "La base no es SQLite: respáldala desde tu proveedor (por ejemplo, Railway).")
+        return redirect(reverse("app_settings") + "#backup")
+    archive = build_backup_zip()
+    AppSettings.load()
+    AppSettings.objects.filter(pk=1).update(backup_downloaded_at=timezone.now())
+    logger.info("[RESPALDO] Descargado por %s", request.user.get_username())
+    return FileResponse(archive, as_attachment=True, content_type="application/zip",
+                        filename=f"solvo-respaldo-{timezone.localtime():%Y%m%d-%H%M}.zip")

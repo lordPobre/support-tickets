@@ -3,7 +3,8 @@ from django.urls import reverse
 from django.utils import timezone
 from django.utils.functional import SimpleLazyObject
 
-from .models import Cobro, Ticket
+from .backup import sqlite_path
+from .models import AppSettings, Cobro, Ticket
 
 
 def _panel_counts():
@@ -33,7 +34,20 @@ def panel_counts(request):
     user = getattr(request, "user", None)
     if not user or not user.is_authenticated or request.path.startswith(("/portal/", "/admin/")):
         return {}
-    return {"nav": SimpleLazyObject(_panel_counts), "palette_links": _palette_links()}
+    context = {"nav": SimpleLazyObject(_panel_counts), "palette_links": _palette_links()}
+    if user.is_superuser and sqlite_path() is not None:
+        context["backup_reminder"] = SimpleLazyObject(_backup_reminder)
+    return context
+
+
+def _backup_reminder():
+    """Aviso para descargar un respaldo: nunca se hizo o pasaron 7 días o más."""
+    config = AppSettings.load()
+    if not config.backup_due:
+        return ""
+    if config.backup_downloaded_at is None:
+        return "Todavía no tienes un respaldo de la base fuera del servidor."
+    return f"Hace {config.backup_overdue_days} días que no descargas un respaldo de la base."
 
 
 def _palette_links():

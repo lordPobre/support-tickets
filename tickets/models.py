@@ -808,6 +808,23 @@ class AppSettings(models.Model):
                                                     help_text="0 = el cobro no muestra vencimiento")
     cobro_note = models.TextField(blank=True, default=DEFAULT_COBRO_NOTE, verbose_name="Nota al pie del cobro")
 
+    # Última vez que se descargó un respaldo fuera del servidor (Configuración > Respaldo)
+    backup_downloaded_at = models.DateTimeField(null=True, blank=True, editable=False)
+
+    BACKUP_REMINDER_DAYS = 7
+
+    @property
+    def backup_overdue_days(self):
+        """Días desde el último respaldo descargado (None si nunca), solo si ya toca otro."""
+        if not self.backup_downloaded_at:
+            return None
+        days = (timezone.now() - self.backup_downloaded_at).days
+        return days if days >= self.BACKUP_REMINDER_DAYS else 0
+
+    @property
+    def backup_due(self):
+        return self.backup_downloaded_at is None or self.backup_overdue_days > 0
+
     def __str__(self):
         return "Configuración"
 
