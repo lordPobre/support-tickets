@@ -3,6 +3,10 @@ version: 2
 updates:
   - package-ecosystem: pip
     directory: /
+    # Solo cambia requirements.txt cuando una versión nueva queda fuera del rango
+    # (por ejemplo Django 6). Los parches dentro del rango los instala deploy.sh;
+    # subir los mínimos rompería servidores con Python más antiguo.
+    versioning-strategy: increase-if-necessary
     schedule:
       interval: weekly
       day: monday

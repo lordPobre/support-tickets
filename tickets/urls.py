@@ -24,6 +24,7 @@ urlpatterns = [
     path("cobros/<int:pk>/accion/", views_panel.cobro_action, name="cobro_action"),
     path("empresas/", views_panel.company_list, name="company_list"),
     path("configuracion/", views_panel.app_settings, name="app_settings"),
+    path("configuracion/respaldo/", views_panel.backup_download, name="backup_download"),
     path("tickets/<str:token>/", views.ticket_detail, name="ticket_detail"),
     path("tickets/<str:token>/pdf/", views.ticket_pdf, name="ticket_pdf"),
     path("tickets/<str:token>/image/", views.ticket_image, name="ticket_image"),
